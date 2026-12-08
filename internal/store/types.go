@@ -37,17 +37,18 @@ type SourceInfo struct {
 
 // HTTPSummary is the compact HTTP summary returned by list/wait tools.
 type HTTPSummary struct {
-	Method      string   `json:"method"`
-	Host        string   `json:"host"`
-	Path        string   `json:"path"`
-	QueryKeys   []string `json:"query_keys,omitempty"`
-	UserAgent   string   `json:"user_agent,omitempty"`
-	ContentType string   `json:"content_type,omitempty"`
-	BodyBytes   int      `json:"body_bytes"`
-	Truncated   bool     `json:"truncated,omitempty"`
-	BodySHA256  string   `json:"body_sha256,omitempty"`
-	BodyPreview string   `json:"body_preview,omitempty"`
-	MatchedRule string   `json:"matched_rule,omitempty"`
+	Method        string   `json:"method"`
+	Host          string   `json:"host"`
+	Path          string   `json:"path"`
+	EffectivePath string   `json:"effective_path,omitempty"`
+	QueryKeys     []string `json:"query_keys,omitempty"`
+	UserAgent     string   `json:"user_agent,omitempty"`
+	ContentType   string   `json:"content_type,omitempty"`
+	BodyBytes     int      `json:"body_bytes"`
+	Truncated     bool     `json:"truncated,omitempty"`
+	BodySHA256    string   `json:"body_sha256,omitempty"`
+	BodyPreview   string   `json:"body_preview,omitempty"`
+	MatchedRule   string   `json:"matched_rule,omitempty"`
 }
 
 // TLSSummary holds handshake & JA4 fingerprint telemetry for HTTPS hits.

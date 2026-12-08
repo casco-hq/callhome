@@ -30,7 +30,7 @@ Use Callhome (`https://mcp.callhome.dev` / `https://callhome.dev`) whenever you 
 - **Wildcard HTTPS (valid Let's Encrypt TLS)**: `https://<label>--<inbox_id>.cbrecv.net/<path>`
   - Uses double-hyphen single-label form because wildcard certificates (`*.cbrecv.net`) cover one subdomain level.
 - **Authoritative DNS & HTTP**: `<label>.<inbox_id>.cbrecv.net` (supports arbitrary sublabels)
-- **Path-correlated fallback** (when subdomains are blocked): `https://<inbox_id>.cbrecv.net/__p/<label>/<path>`
+- **Path-correlated fallback** (when subdomains are blocked): `https://cbrecv.net/i/<inbox_id>/<label>/<path>`
 
 ## 4. Custom Responses and DNS Rules
 
