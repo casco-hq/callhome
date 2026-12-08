@@ -1012,7 +1012,14 @@ func (s *Service) matchesFilter(ctx context.Context, inboxID string, ev store.In
 		}
 	}
 	if f.PathPrefix != "" {
-		if ev.HTTP == nil || !strings.HasPrefix(ev.HTTP.Path, f.PathPrefix) {
+		if ev.HTTP == nil {
+			return false
+		}
+		matchedPath := strings.HasPrefix(ev.HTTP.Path, f.PathPrefix)
+		if !matchedPath && ev.HTTP.EffectivePath != "" {
+			matchedPath = strings.HasPrefix(ev.HTTP.EffectivePath, f.PathPrefix)
+		}
+		if !matchedPath {
 			return false
 		}
 	}

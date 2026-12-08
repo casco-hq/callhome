@@ -161,6 +161,11 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 		pCancel()
 	}
 
+	effectivePath := ""
+	if parsed.EffectivePath != "" && parsed.EffectivePath != req.Path {
+		effectivePath = parsed.EffectivePath
+	}
+
 	summary := store.InteractionSummary{
 		Seq:                 0,
 		ID:                  intID,
@@ -172,17 +177,18 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 		ProbeNote:           probeNote,
 		Source:              h.enricher.Source(remoteIP),
 		HTTP: &store.HTTPSummary{
-			Method:      req.Method,
-			Host:        host,
-			Path:        req.Path,
-			QueryKeys:   queryKeys,
-			UserAgent:   req.UserAgent,
-			ContentType: req.ContentType,
-			BodyBytes:   req.TotalBodyBytes,
-			Truncated:   req.Truncated,
-			BodySHA256:  bodySHA,
-			BodyPreview: safePreview(req.Body, bodyPreviewLimit),
-			MatchedRule: matchedRule,
+			Method:        req.Method,
+			Host:          host,
+			Path:          req.Path,
+			EffectivePath: effectivePath,
+			QueryKeys:     queryKeys,
+			UserAgent:     req.UserAgent,
+			ContentType:   req.ContentType,
+			BodyBytes:     req.TotalBodyBytes,
+			Truncated:     req.Truncated,
+			BodySHA256:    bodySHA,
+			BodyPreview:   safePreview(req.Body, bodyPreviewLimit),
+			MatchedRule:   matchedRule,
 		},
 		TLS:        tlsSummary,
 		NoiseFlags: enrich.ClassifyHTTPNoise(parsed.EffectivePath, req.UserAgent),
