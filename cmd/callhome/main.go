@@ -43,12 +43,10 @@ func main() {
 	defer func() { _ = rdb.Close() }()
 	st := store.NewValkeyStore(rdb)
 
-	pol := policy.AnonymousPolicy()
-	if cfg.AllowPrivateDNSAnswers {
-		pol.AllowPrivateDNSAnswers = true
-	}
-	if cfg.AllowDNSRebinding {
-		pol.AllowDNSRebinding = true
+	pol, err := cfg.LoadPolicy()
+	if err != nil {
+		logger.Error("policy error", "err", err)
+		os.Exit(1)
 	}
 
 	switch mode {

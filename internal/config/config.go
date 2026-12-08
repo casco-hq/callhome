@@ -46,9 +46,13 @@ type Config struct {
 
 	GeoIPASNPath string
 
-	AuditLogMode           audit.Mode
-	AllowPrivateDNSAnswers bool
-	AllowDNSRebinding      bool
+	AuditLogMode              audit.Mode
+	PolicyFile                string
+	PolicyJSON                string
+	AllowPrivateDNSAnswers    bool
+	AllowPrivateDNSAnswersSet bool
+	AllowDNSRebinding         bool
+	AllowDNSRebindingSet      bool
 }
 
 func Load() (Config, error) {
@@ -89,33 +93,46 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	policyFile := strings.TrimSpace(os.Getenv("CALLHOME_POLICY_FILE"))
+	policyJSON := strings.TrimSpace(os.Getenv("CALLHOME_POLICY_JSON"))
+	if policyFile != "" && policyJSON != "" {
+		return Config{}, fmt.Errorf("specify either CALLHOME_POLICY_FILE or CALLHOME_POLICY_JSON, not both")
+	}
+
+	allowPrivateDNS, allowPrivateDNSSet := envBoolWithSet("CALLHOME_ALLOW_PRIVATE_DNS_ANSWERS", false)
+	allowDNSRebinding, allowDNSRebindingSet := envBoolWithSet("CALLHOME_ALLOW_DNS_REBINDING", false)
+
 	return Config{
-		ValkeyAddr:             envOrDefault("CALLHOME_VALKEY_ADDR", "127.0.0.1:6379"),
-		ValkeyPassword:         os.Getenv("CALLHOME_VALKEY_PASSWORD"),
-		ValkeyTLS:              envBool("CALLHOME_VALKEY_TLS", false),
-		ValkeyDB:               envInt("CALLHOME_VALKEY_DB", 0),
-		CaptureDomains:         domains,
-		DefaultCaptureDomain:   defaultDomain,
-		CapturePublicIPs:       splitCSV(os.Getenv("CALLHOME_CAPTURE_PUBLIC_IPS")),
-		CapturePublicHost:      strings.TrimSpace(os.Getenv("CALLHOME_CAPTURE_PUBLIC_HOST")),
-		DNSCAA:                 dnsCAA,
-		HTTPAddr:               envOrDefault("CALLHOME_HTTP_ADDR", ":8080"),
-		HTTPSAddr:              envOrDefault("CALLHOME_HTTPS_ADDR", ":8443"),
-		DNSAddr:                envOrDefault("CALLHOME_DNS_ADDR", ":5353"),
-		HealthAddr:             envOrDefault("CALLHOME_HEALTH_ADDR", ":8081"),
-		TLSMode:                tlsMode,
-		ACMEEmail:              strings.TrimSpace(os.Getenv("CALLHOME_ACME_EMAIL")),
-		ACMEStaging:            envBool("CALLHOME_ACME_STAGING", false),
-		MCPAddr:                envOrDefault("CALLHOME_MCP_ADDR", ":8080"),
-		MCPPublicBaseURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("CALLHOME_MCP_PUBLIC_BASE_URL")), "/"),
-		MCPHost:                strings.ToLower(strings.TrimSpace(os.Getenv("CALLHOME_MCP_HOST"))),
-		WebOrigin:              strings.TrimRight(strings.TrimSpace(os.Getenv("CALLHOME_WEB_ORIGIN")), "/"),
-		TrustProxyHeaders:      envBool("CALLHOME_TRUST_PROXY_HEADERS", false),
-		TrustedProxyHops:       envInt("CALLHOME_TRUSTED_PROXY_HOPS", 1),
-		GeoIPASNPath:           strings.TrimSpace(os.Getenv("CALLHOME_GEOIP_ASN_PATH")),
-		AuditLogMode:           auditLogMode,
-		AllowPrivateDNSAnswers: envBool("CALLHOME_ALLOW_PRIVATE_DNS_ANSWERS", false),
-		AllowDNSRebinding:      envBool("CALLHOME_ALLOW_DNS_REBINDING", false),
+		ValkeyAddr:                envOrDefault("CALLHOME_VALKEY_ADDR", "127.0.0.1:6379"),
+		ValkeyPassword:            os.Getenv("CALLHOME_VALKEY_PASSWORD"),
+		ValkeyTLS:                 envBool("CALLHOME_VALKEY_TLS", false),
+		ValkeyDB:                  envInt("CALLHOME_VALKEY_DB", 0),
+		CaptureDomains:            domains,
+		DefaultCaptureDomain:      defaultDomain,
+		CapturePublicIPs:          splitCSV(os.Getenv("CALLHOME_CAPTURE_PUBLIC_IPS")),
+		CapturePublicHost:         strings.TrimSpace(os.Getenv("CALLHOME_CAPTURE_PUBLIC_HOST")),
+		DNSCAA:                    dnsCAA,
+		HTTPAddr:                  envOrDefault("CALLHOME_HTTP_ADDR", ":8080"),
+		HTTPSAddr:                 envOrDefault("CALLHOME_HTTPS_ADDR", ":8443"),
+		DNSAddr:                   envOrDefault("CALLHOME_DNS_ADDR", ":5353"),
+		HealthAddr:                envOrDefault("CALLHOME_HEALTH_ADDR", ":8081"),
+		TLSMode:                   tlsMode,
+		ACMEEmail:                 strings.TrimSpace(os.Getenv("CALLHOME_ACME_EMAIL")),
+		ACMEStaging:               envBool("CALLHOME_ACME_STAGING", false),
+		MCPAddr:                   envOrDefault("CALLHOME_MCP_ADDR", ":8080"),
+		MCPPublicBaseURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("CALLHOME_MCP_PUBLIC_BASE_URL")), "/"),
+		MCPHost:                   strings.ToLower(strings.TrimSpace(os.Getenv("CALLHOME_MCP_HOST"))),
+		WebOrigin:                 strings.TrimRight(strings.TrimSpace(os.Getenv("CALLHOME_WEB_ORIGIN")), "/"),
+		TrustProxyHeaders:         envBool("CALLHOME_TRUST_PROXY_HEADERS", false),
+		TrustedProxyHops:          envInt("CALLHOME_TRUSTED_PROXY_HOPS", 1),
+		GeoIPASNPath:              strings.TrimSpace(os.Getenv("CALLHOME_GEOIP_ASN_PATH")),
+		AuditLogMode:              auditLogMode,
+		PolicyFile:                policyFile,
+		PolicyJSON:                policyJSON,
+		AllowPrivateDNSAnswers:    allowPrivateDNS,
+		AllowPrivateDNSAnswersSet: allowPrivateDNSSet,
+		AllowDNSRebinding:         allowDNSRebinding,
+		AllowDNSRebindingSet:      allowDNSRebindingSet,
 	}, nil
 }
 
@@ -127,15 +144,20 @@ func envOrDefault(key, fallback string) string {
 }
 
 func envBool(key string, fallback bool) bool {
+	val, _ := envBoolWithSet(key, fallback)
+	return val
+}
+
+func envBoolWithSet(key string, fallback bool) (bool, bool) {
 	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {
-		return fallback
+		return fallback, false
 	}
 	parsed, err := strconv.ParseBool(v)
 	if err != nil {
-		return fallback
+		return fallback, false
 	}
-	return parsed
+	return parsed, true
 }
 
 func envInt(key string, fallback int) int {
