@@ -117,8 +117,29 @@ Live streaming is available via `GET /v1/inboxes/{id}/stream` (SSE) and MCP reso
 | `CALLHOME_TRUSTED_PROXY_HOPS` | `1` | Number of trusted proxy hops for `X-Forwarded-For` |
 | `CALLHOME_GEOIP_ASN_PATH` | `""` | Optional MaxMind GeoLite2-ASN `.mmdb` path for ASN/cloud enrichment |
 | `CALLHOME_AUDIT_LOG_MODE` | `metadata` | Structured `"audit": true` stdout logging: `metadata`, `full`, or `off` |
+| `CALLHOME_POLICY_FILE` | `""` | Path to a JSON file overriding default tier quotas and response guardrails (mutually exclusive with `CALLHOME_POLICY_JSON`; self-hosted/private deployments only) |
+| `CALLHOME_POLICY_JSON` | `""` | Inline JSON object overriding default tier quotas and response guardrails (mutually exclusive with `CALLHOME_POLICY_FILE`; self-hosted/private deployments only) |
 | `CALLHOME_ALLOW_PRIVATE_DNS_ANSWERS` | `false` | Allow RFC1918/loopback/link-local/IMDS DNS answers (self-hosted/authorized use only) |
 | `CALLHOME_ALLOW_DNS_REBINDING` | `false` | Allow multi-step alternating DNS sequences, `hit_number`, and `max_hits` (self-hosted/authorized use only) |
+
+### Custom Policy Overrides (Self-Hosted)
+
+By default, Callhome runs with strict public-tier quotas and response guardrails. Private/self-hosted deployments can selectively override fields on top of those defaults by passing a JSON object via `CALLHOME_POLICY_FILE` or `CALLHOME_POLICY_JSON` (unknown keys fail fast on startup; omitted fields keep defaults; `0` disables per-IP inbox and MCP session quotas; `[]` clears `allowed_response_content_types`; `{}` disables `force_security_headers`):
+
+```json
+{
+  "name": "self-hosted",
+  "max_active_inboxes_per_ip": 0,
+  "max_inboxes_per_hour_per_ip": 0,
+  "max_concurrent_waiters_per_ip": 50,
+  "allow_private_dns_answers": true,
+  "allow_dns_rebinding": true,
+  "disallow_private_redirects": false,
+  "block_html_and_svg": false,
+  "allowed_response_content_types": [],
+  "force_security_headers": {}
+}
+```
 
 ## Structured Audit Logging
 
