@@ -4,6 +4,10 @@ Unauthenticated, MCP-first out-of-band (OOB) callback and webhook testing servic
 
 Built by [Casco](https://casco.com). Hosted public instance at [callhome.dev](https://callhome.dev) (`https://mcp.callhome.dev`, agent skill at [callhome.dev/skill.md](https://callhome.dev/skill.md)).
 
+## MCP Directory
+
+[View Callhome on Glama](https://glama.ai/mcp/servers/casco-hq/callhome) to browse the MCP server listing, inspect its tools and quality checks, and open it with [MCP Inspector](https://glama.ai/mcp/inspector).
+
 ## Connect to the Hosted MCP Server
 
 No login or API key required:
