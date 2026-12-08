@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>callhome.dev | Out-of-band callbacks for coding agents</title>
+    <meta
+      name="description"
+      content="Unauthenticated MCP-first out-of-band callback and webhook testing service for HTTP, wildcard HTTPS with JA4, and authoritative DNS."
+    />
+    <link rel="canonical" href="https://callhome.dev/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="callhome.dev" />
+    <meta property="og:url" content="https://callhome.dev/" />
+    <meta property="og:title" content="callhome.dev | Out-of-band callbacks for coding agents" />
+    <meta
+      property="og:description"
+      content="Instant HTTP, wildcard HTTPS (JA4), and authoritative DNS callbacks over zero-auth Streamable HTTP MCP. No signup, no API key."
+    />
+    <meta property="og:image" content="https://callhome.dev/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="callhome.dev dark-mode telecom patchbay showing zero-auth MCP install command and live HTTPS, DNS, and HTTP callback traces"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="callhome.dev | Out-of-band callbacks for coding agents" />
+    <meta
+      name="twitter:description"
+      content="Instant HTTP, wildcard HTTPS (JA4), and authoritative DNS callbacks over zero-auth Streamable HTTP MCP. No signup, no API key."
+    />
+    <meta name="twitter:image" content="https://callhome.dev/og-image.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./theme.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="./">
+          <span>callhome.dev</span>
+          <span class="brand-dot" aria-hidden="true"></span>
+        </a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="./docs.html">Docs</a>
+          <a href="#tools">Tools</a>
+          <a href="#rest-api">REST API</a>
+          <a href="./llms.txt" class="mono-link">/llms.txt</a>
+          <a href="https://github.com/casco-hq/callhome" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false">
+            <span>DARK</span>
+          </button>
+        </nav>
+      </header>
+
+      <main>
+        <section class="hero" aria-labelledby="hero-heading">
+          <div class="hero-copy">
+            <h1 id="hero-heading">Out-of-band callbacks for coding agents.</h1>
+            <p>
+              Unauthenticated MCP-first callback capture for HTTP, wildcard HTTPS with JA4
+              fingerprinting, and authoritative DNS. No signup, no API key, no browser polling.
+            </p>
+            <div class="hero-meta">
+              <span><i class="hero-meta-dot live" aria-hidden="true"></i>Streamable HTTP MCP</span>
+              <span><i class="hero-meta-dot" aria-hidden="true"></i>Capability-token privacy</span>
+              <span><i class="hero-meta-dot" aria-hidden="true"></i>HTTP + HTTPS (JA4) + DNS</span>
+            </div>
+          </div>
+
+          <div class="install-stack">
+            <div class="install-label-row">
+              <span class="spec-label">MCP Install</span>
+              <span class="endpoint-hint" id="mcp-endpoint-hint">https://mcp.callhome.dev</span>
+            </div>
+
+            <div class="install-box">
+              <div class="install-tabs" role="tablist" aria-label="MCP client configuration">
+                <button
+                  type="button"
+                  class="install-tab"
+                  role="tab"
+                  id="tab-claude"
+                  aria-selected="true"
+                  aria-controls="install-code"
+                  data-client="claude"
+                >
+                  Claude Code
+                </button>
+                <button
+                  type="button"
+                  class="install-tab"
+                  role="tab"
+                  id="tab-cursor"
+                  aria-selected="false"
+                  aria-controls="install-code"
+                  data-client="cursor"
+                >
+                  Cursor
+                </button>
+                <button
+                  type="button"
+                  class="install-tab"
+                  role="tab"
+                  id="tab-codex"
+                  aria-selected="false"
+                  aria-controls="install-code"
+                  data-client="codex"
+                >
+                  Codex
+                </button>
+                <button
+                  type="button"
+                  class="install-tab"
+                  role="tab"
+                  id="tab-antigravity"
+                  aria-selected="false"
+                  aria-controls="install-code"
+                  data-client="antigravity"
+                >
+                  Antigravity
+                </button>
+              </div>
+              <div class="install-body">
+                <pre class="install-code" id="install-code" role="tabpanel" aria-labelledby="tab-claude"></pre>
+                <button type="button" class="btn-copy" id="copy-install-btn">Copy</button>
+              </div>
+            </div>
+
+            <button type="button" class="btn-primary" id="create-inbox-btn">
+              Create live inbox
+            </button>
+          </div>
+        </section>
+
+        <section class="signal-bus-wrap" aria-label="Live callback signal bus and trace table">
+          <div class="signal-bus" aria-hidden="true">
+            <div class="bus-node" id="bus-node-1">
+              <span class="bus-circle">1</span>
+              <span class="bus-title">
+                OUTBOUND PROBE
+                <span class="bus-sub">webhook / fetcher / resolver</span>
+              </span>
+            </div>
+            <div class="bus-wire" id="bus-wire-1">
+              <span class="bus-wire-line"></span>
+              <span class="bus-tap"></span>
+            </div>
+            <div class="bus-node" id="bus-node-2">
+              <span class="bus-circle">2</span>
+              <span class="bus-title">
+                CAPTURE EDGE
+                <span class="bus-sub" id="bus-capture-domain">(*.cbrecv.net)</span>
+              </span>
+            </div>
+            <div class="bus-wire" id="bus-wire-2">
+              <span class="bus-wire-line"></span>
+              <span class="bus-tap"></span>
+            </div>
+            <div class="bus-node" id="bus-node-3">
+              <span class="bus-circle">3</span>
+              <span class="bus-title">
+                MCP WAITER
+                <span class="bus-sub">(wait_for_callback)</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="live-drawer" id="live-drawer" hidden>
+            <div class="live-drawer-head">
+              <div class="live-drawer-status">
+                <span class="pulse-dot" id="sse-dot" aria-hidden="true"></span>
+                <span id="live-inbox-title">LIVE INBOX</span>
+              </div>
+              <div class="live-drawer-actions">
+                <button type="button" class="btn-secondary" id="send-test-hit-btn">
+                  Send test HTTPS hit
+                </button>
+                <button type="button" class="btn-secondary" id="copy-curl-btn">
+                  Copy curl
+                </button>
+                <button type="button" class="btn-secondary" id="copy-dig-btn">
+                  Copy dig
+                </button>
+                <button type="button" class="btn-secondary btn-danger" id="delete-inbox-btn">
+                  Delete inbox
+                </button>
+              </div>
+            </div>
+
+            <div class="live-endpoints-grid">
+              <div class="endpoint-cell">
+                <div class="endpoint-cell-top">
+                  <span class="spec-label">HTTPS Callback URL</span>
+                  <button type="button" class="btn-copy" data-copy-target="live-https-url">Copy</button>
+                </div>
+                <span class="endpoint-value" id="live-https-url"></span>
+              </div>
+              <div class="endpoint-cell">
+                <div class="endpoint-cell-top">
+                  <span class="spec-label">DNS Probe Host</span>
+                  <button type="button" class="btn-copy" data-copy-target="live-dns-host">Copy</button>
+                </div>
+                <span class="endpoint-value" id="live-dns-host"></span>
+              </div>
+              <div class="endpoint-cell">
+                <div class="endpoint-cell-top">
+                  <span class="spec-label">Path Fallback URL</span>
+                  <button type="button" class="btn-copy" data-copy-target="live-path-url">Copy</button>
+                </div>
+                <span class="endpoint-value" id="live-path-url"></span>
+              </div>
+              <div class="endpoint-cell">
+                <div class="endpoint-cell-top">
+                  <span class="spec-label">Capability Secret (Bearer)</span>
+                  <button type="button" class="btn-copy" data-copy-target="live-secret-token">Copy</button>
+                </div>
+                <span class="endpoint-value" id="live-secret-token"></span>
+              </div>
+            </div>
+
+            <div class="live-commands-bar">
+              <span id="live-expires-meta"></span>
+              <span>Click any captured row below to load full wire headers and body via GET /v1/inboxes/{id}/interactions/{int_id}.</span>
+            </div>
+            <div class="live-error" id="live-error" role="alert" hidden></div>
+          </div>
+
+          <div class="trace-panel">
+            <div class="trace-toolbar">
+              <div class="trace-mode-badge">
+                <span class="pulse-dot" id="trace-mode-dot" aria-hidden="true"></span>
+                <span id="trace-mode-label">SAMPLE TRACE (CLICK "CREATE LIVE INBOX" FOR REAL CAPTURE)</span>
+              </div>
+              <div class="trace-filters" role="group" aria-label="Filter by protocol">
+                <button type="button" class="filter-chip" data-filter="all" aria-pressed="true">ALL</button>
+                <button type="button" class="filter-chip" data-filter="https" aria-pressed="false">HTTPS</button>
+                <button type="button" class="filter-chip" data-filter="http" aria-pressed="false">HTTP</button>
+                <button type="button" class="filter-chip" data-filter="dns" aria-pressed="false">DNS</button>
+              </div>
+            </div>
+
+            <div class="table-scroll">
+              <table class="spec-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Status</th>
+                    <th scope="col">Protocol</th>
+                    <th scope="col">Target / Payload</th>
+                    <th scope="col">Details / JA4</th>
+                    <th scope="col" class="col-right">Time</th>
+                  </tr>
+                </thead>
+                <tbody id="trace-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="spec-section" id="tools" aria-labelledby="tools-heading">
+          <div class="section-header">
+            <h2 id="tools-heading">MCP Tool Catalog</h2>
+            <p>
+              Nine tools and two subscribable resources over Streamable HTTP. Your MCP session
+              remembers the active inbox and capability token automatically.
+            </p>
+          </div>
+
+          <div class="catalog-wrap">
+            <div class="table-scroll">
+              <table class="spec-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Tool</th>
+                    <th scope="col">REST Endpoint</th>
+                    <th scope="col">Description</th>
+                    <th scope="col">Auth</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="tool-name">create_inbox</td>
+                    <td class="mono-cell muted-cell">POST /v1/inboxes</td>
+                    <td>Provision an ephemeral HTTP, HTTPS, and DNS inbox with zero authentication and optional sensitive header redaction.</td>
+                    <td><span class="mode-tag emerald">None</span></td>
+                  </tr>
+                  <tr>
+                    <td class="tool-name">mint_probe</td>
+                    <td class="mono-cell muted-cell">POST /v1/inboxes/{id}/probes</td>
+                    <td>Register a labeled probe (<code class="inline-code">&lt;label&gt;--&lt;inbox&gt;.cbrecv.net</code>) with a note attached automatically to matching hits.</td>
+                    <td><span class="mode-tag">Secret token</span></td>
+                  </tr>
+                  <tr>
+                    <td class="tool-name">wait_for_callback</td>
+                    <td class="mono-cell muted-cell">POST /v1/inboxes/{id}/wait</td>
+                    <td>Block up to 25 seconds until matching HTTP, HTTPS, or DNS callbacks arrive without dropping events between calls.</td>
+                    <td><span class="mode-tag">Secret token</span></td>
+                  </tr>
+                  <tr>
+                    <td class="tool-name">list_interactions</td>
+                    <td class="mono-cell muted-cell">GET /v1/inboxes/{id}/interactions</td>
+                    <td>Return cursor-paginated summaries with source IP, ASN/cloud tags, JA4, and scanner/favicon noise suppressed by default.</td>
+                    <td><span class="mode-tag">Secret token</span></td>
+                  </tr>
+                  <tr>
+                    <td class="tool-name">get_interaction</td>
+                    <td class="mono-cell muted-cell">GET /v1/inboxes/{id}/interactions/{int_id}</td>
+                    <td>Inspect exact raw wire headers, parsed JSON or form data, sliced body bytes, and full TLS or DNS packet metadata.</td>
+                    <td><span class="mode-tag">Secret token</span></td>
+                  </tr>
+                  <tr>
+                    <td class="tool-name">set_response_rule</td>
+                    <td class="mono-cell muted-cell">POST /v1/inboxes/{id}/rules</td>
+                    <td>Configure deterministic mock HTTP status codes, headers, bodies, delays, and hit-number rules on the capture edge.</td>
+                    <td><span class="mode-tag">Secret token</span></td>
+                  </tr>
+                  <tr>
+                    <td class="tool-name">set_dns_rule</td>
+                    <td class="mono-cell muted-cell">POST /v1/inboxes/{id}/dns-rules</td>
+                    <td>Configure custom authoritative DNS answers (A, AAAA, TXT, CNAME, MX, NXDOMAIN, NODATA) with configurable TTL while capturing every query.</td>
+                    <td><span class="mode-tag">Secret token</span></td>
+                  </tr>
+                  <tr>
+                    <td class="tool-name">extend_inbox</td>
+                    <td class="mono-cell muted-cell">POST /v1/inboxes/{id}/extend</td>
+                    <td>Extend an active inbox TTL up to 2 times (4 hours maximum total lifetime on the public tier).</td>
+                    <td><span class="mode-tag">Secret token</span></td>
+                  </tr>
+                  <tr>
+                    <td class="tool-name">delete_inbox</td>
+                    <td class="mono-cell muted-cell">DELETE /v1/inboxes/{id}</td>
+                    <td>Immediately purge the inbox, response rules, probes, and all captured interaction data.</td>
+                    <td><span class="mode-tag">Secret token</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="spec-section" id="addressing" aria-labelledby="addressing-heading">
+          <div class="section-header">
+            <h2 id="addressing-heading">Addressing and Capability Privacy</h2>
+            <p>
+              Public callback URLs are write-only. Reading interactions or setting mock responses
+              requires the 256-bit capability token returned once at inbox creation.
+            </p>
+          </div>
+
+          <div class="split-spec">
+            <div class="spec-sheet-block">
+              <div class="spec-sheet-title">Callback Address Formats</div>
+              <ul class="kv-list">
+                <li>
+                  <span class="kv-key">Wildcard HTTPS / HTTP</span>
+                  <span class="kv-val">https://&lt;inbox&gt;.cbrecv.net/</span>
+                </li>
+                <li>
+                  <span class="kv-key">Single-label HTTPS probe</span>
+                  <span class="kv-val">https://&lt;label&gt;--&lt;inbox&gt;.cbrecv.net/</span>
+                </li>
+                <li>
+                  <span class="kv-key">Path fallback (no wildcards)</span>
+                  <span class="kv-val">https://cbrecv.net/i/&lt;inbox&gt;/&lt;label&gt;/</span>
+                </li>
+                <li>
+                  <span class="kv-key">Authoritative DNS (UDP/TCP 53)</span>
+                  <span class="kv-val">&lt;label&gt;.&lt;inbox&gt;.cbrecv.net</span>
+                </li>
+                <li>
+                  <span class="kv-key">MCP Resource Subscriptions</span>
+                  <span class="kv-val">callback://inboxes/{id}/summary</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="spec-sheet-block">
+              <div class="spec-sheet-title">Public Tier Limits and Guardrails</div>
+              <ul class="rule-list">
+                <li>
+                  <strong>Quotas:</strong> 10 active inboxes and 30 creations/hour per IP (IPv4 /32,
+                  IPv6 /64). 30m default TTL (2h max, 4h total). 200 events and 128 KB body cap.
+                </li>
+                <li>
+                  <strong>Forced capture headers:</strong> <code class="inline-code">Content-Security-Policy: sandbox; default-src 'none'</code>,
+                  <code class="inline-code">X-Content-Type-Options: nosniff</code>, and <code class="inline-code">X-Robots-Tag: noindex, nofollow</code>.
+                  <code class="inline-code">Set-Cookie</code> is stripped; HTML and SVG responses are blocked.
+                </li>
+                <li>
+                  <strong>Redirect and DNS safety:</strong> Public tier rejects 3xx redirects and
+                  custom DNS answers targeting loopback, RFC1918, link-local, or cloud metadata IPs,
+                  plus DNS rebinding sequences. Authoritative DNS refuses out-of-zone queries and
+                  answers ANY with RFC 8482 HINFO.
+                </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section class="spec-section" id="rest-api" aria-labelledby="rest-heading">
+          <div class="section-header">
+            <h2 id="rest-heading">REST API and Live Streaming</h2>
+            <p>
+              Every MCP tool is mirrored on <code class="inline-code">/v1/*</code> for CI scripts,
+              shell workflows, and real-time Server-Sent Events streaming.
+            </p>
+          </div>
+
+          <div class="split-spec">
+            <div class="code-panel">
+              <div class="code-panel-bar">
+                <span class="spec-label">curl quickstart (/v1/inboxes)</span>
+                <button type="button" class="btn-copy" data-copy-target="curl-quickstart-code">Copy</button>
+              </div>
+              <pre id="curl-quickstart-code"># 1. Provision an inbox (zero auth)
+INBOX=$(curl -sS -X POST https://callhome.dev/v1/inboxes \
+  -H 'Content-Type: application/json' \
+  -d '{"label":"ci-smoke","ttl_seconds":1800}')
+
+ID=$(echo "$INBOX" | jq -r '.inbox_id')
+SECRET=$(echo "$INBOX" | jq -r '.secret_token')
+URL=$(echo "$INBOX" | jq -r '.https_url')
+
+# 2. Trigger a callback
+curl -sS -X POST "${URL}hook" -d '{"ok":true}'
+
+# 3. Read captured events with the capability secret
+curl -sS "https://callhome.dev/v1/inboxes/${ID}/interactions" \
+  -H "Authorization: Bearer ${SECRET}" | jq .</pre>
+            </div>
+
+            <div class="code-panel">
+              <div class="code-panel-bar">
+                <span class="spec-label">Blocking wait, SSE stream, and mock rules</span>
+                <button type="button" class="btn-copy" data-copy-target="selfhost-code">Copy</button>
+              </div>
+              <pre id="selfhost-code"># Block up to 25s until a matching callback arrives
+curl -sS -X POST "https://callhome.dev/v1/inboxes/${ID}/wait" \
+  -H "Authorization: Bearer ${SECRET}" \
+  -H 'Content-Type: application/json' \
+  -d '{"match":{"protocol":"https"},"timeout_ms":25000}'
+
+# Stream callbacks live via Server-Sent Events
+curl -sSN "https://callhome.dev/v1/inboxes/${ID}/stream" \
+  -H "Authorization: Bearer ${SECRET}"
+
+# Return a custom JSON mock response on matching paths
+curl -sS -X POST "https://callhome.dev/v1/inboxes/${ID}/rules" \
+  -H "Authorization: Bearer ${SECRET}" \
+  -H 'Content-Type: application/json' \
+  -d '{"match":{"path_prefix":"/hook"},"response":{"status":201,"body":"{\"ok\":true}"}}'</pre>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <span
+          >callhome.dev · Out-of-band callback testing for coding agents · Built by
+          <a href="https://casco.com" target="_blank" rel="noopener noreferrer">Casco</a></span
+        >
+        <div class="footer-links">
+          <a href="./docs.html">Documentation</a>
+          <a href="./llms.txt">/llms.txt</a>
+          <a href="./skill.md">/skill.md</a>
+          <a href="https://github.com/casco-hq/callhome" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="#tools">MCP Tools</a>
+          <a href="#rest-api">REST API</a>
+        </div>
+      </footer>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

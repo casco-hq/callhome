@@ -1,0 +1,31 @@
+# Callhome
+
+> Unauthenticated MCP out-of-band (OOB) callback and webhook testing service (HTTP, wildcard HTTPS with JA4, and authoritative DNS).
+
+## MCP Connection
+- Streamable HTTP endpoint: https://mcp.callhome.dev (alias: https://mcp.callhome.dev/mcp)
+- Authentication: None required (capability-token privacy per inbox, bound automatically to your MCP session)
+
+## Core Tools
+- `create_inbox`: Create an ephemeral callback inbox (`https_url`, `http_url`, `path_url`, `dns_host`, `secret_token`)
+- `mint_probe`: Generate correlated probe URLs (`https://<label>--<inbox>.cbrecv.net/`, `<label>.<inbox>.cbrecv.net`)
+- `wait_for_callback`: Block up to 25s until matching HTTP/HTTPS/DNS callbacks arrive (preferred over polling)
+- `list_interactions`: Cursor-paginated summaries with scanner and favicon noise hidden by default
+- `get_interaction`: Inspect full headers, parsed JSON/form, sliced body bytes, JA4, and raw wire capture
+- `set_response_rule`: Return custom HTTP status, headers, body, or delay for matching requests
+- `set_dns_rule`: Return custom authoritative DNS records (`A`, `AAAA`, `TXT`, `CNAME`, `MX`, `NXDOMAIN`, `NODATA`) while capturing every query
+- `extend_inbox`: Extend an active inbox TTL (up to 2 extensions, 4h max total lifetime)
+- `delete_inbox`: Immediately purge an inbox and all captured data
+
+## MCP Resources
+- `callback://session/inboxes`: Active inboxes bound to the current MCP session
+- `callback://inboxes/{inbox_id}/summary`: Protocol counts, active rules, and TTL (supports `resources/subscribe`)
+
+## REST and SSE API
+- Base URL: https://callhome.dev/v1
+- Auth header for inbox reads and writes: `Authorization: Bearer <secret_token>`
+- Live stream: `GET /v1/inboxes/{id}/stream` (Server-Sent Events)
+
+## Agent Skill & Source
+- Agent skill: https://callhome.dev/skill.md
+- Open-source repository (Apache-2.0): https://github.com/casco-hq/callhome

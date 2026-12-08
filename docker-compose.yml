@@ -1,0 +1,43 @@
+services:
+  valkey:
+    image: valkey/valkey:8-alpine
+    ports:
+      - "6379:6379"
+
+  capture-edge:
+    build: .
+    command: ["capture-edge"]
+    depends_on:
+      - valkey
+    environment:
+      CALLHOME_VALKEY_ADDR: "valkey:6379"
+      CALLHOME_CAPTURE_DOMAINS: "localhost.localtest"
+      CALLHOME_DEFAULT_CAPTURE_DOMAIN: "localhost.localtest"
+      CALLHOME_CAPTURE_PUBLIC_IPS: "127.0.0.1"
+      CALLHOME_HTTP_ADDR: ":8080"
+      CALLHOME_HTTPS_ADDR: ":8443"
+      CALLHOME_DNS_ADDR: ":5353"
+      CALLHOME_HEALTH_ADDR: ":8081"
+      CALLHOME_TLS_MODE: "selfsigned"
+      CALLHOME_AUDIT_LOG_MODE: "${CALLHOME_AUDIT_LOG_MODE:-metadata}"
+    ports:
+      - "18080:8080"
+      - "18443:8443"
+      - "15353:5353/udp"
+      - "15353:5353/tcp"
+      - "18081:8081"
+
+  mcp-server:
+    build: .
+    command: ["mcp-server"]
+    depends_on:
+      - valkey
+    environment:
+      CALLHOME_VALKEY_ADDR: "valkey:6379"
+      CALLHOME_CAPTURE_DOMAINS: "localhost.localtest"
+      CALLHOME_DEFAULT_CAPTURE_DOMAIN: "localhost.localtest"
+      CALLHOME_MCP_ADDR: ":8080"
+      CALLHOME_TRUST_PROXY_HEADERS: "false"
+      CALLHOME_AUDIT_LOG_MODE: "${CALLHOME_AUDIT_LOG_MODE:-metadata}"
+    ports:
+      - "18090:8080"
