@@ -47,10 +47,12 @@ type TierPolicy struct {
 	InboxBurstRPS    float64
 	SourceIPBurstRPS float64
 
-	AllowedResponseContentTypes map[string]struct{}
-	BlockHTMLAndSVG             bool
-	ForceSecurityHeaders        map[string]string
-	DisallowPrivateRedirects    bool
+	AllowedResponseContentTypes  map[string]struct{}
+	DisallowedResponseHeaders    map[string]struct{}
+	ForceAttachmentOnOctetStream bool
+	BlockHTMLAndSVG              bool
+	ForceSecurityHeaders         map[string]string
+	DisallowPrivateRedirects     bool
 }
 
 // AnonymousPolicy returns the strict unauthenticated public tier policy.
@@ -94,7 +96,17 @@ func AnonymousPolicy() TierPolicy {
 			"text/css":                 {},
 			"application/octet-stream": {},
 		},
-		BlockHTMLAndSVG: true,
+		DisallowedResponseHeaders: map[string]struct{}{
+			"set-cookie":                {},
+			"content-security-policy":   {},
+			"x-content-type-options":    {},
+			"x-robots-tag":              {},
+			"strict-transport-security": {},
+			"content-disposition":       {},
+			"refresh":                   {},
+		},
+		ForceAttachmentOnOctetStream: true,
+		BlockHTMLAndSVG:              true,
 		ForceSecurityHeaders: map[string]string{
 			"Content-Security-Policy": "sandbox; default-src 'none'",
 			"X-Content-Type-Options":  "nosniff",

@@ -13,19 +13,21 @@ import (
 
 // RuleMatch specifies which incoming HTTP requests match a response rule.
 type RuleMatch struct {
-	Label      string `json:"label,omitempty"`
-	PathPrefix string `json:"path_prefix,omitempty"`
-	Method     string `json:"method,omitempty"`
-	HitNumber  int    `json:"hit_number,omitempty"`
+	Label      string `json:"label,omitempty" jsonschema:"Optional probe label to match"`
+	PathPrefix string `json:"path_prefix,omitempty" jsonschema:"Optional HTTP path prefix to match (mutually exclusive with path_exact)"`
+	PathExact  string `json:"path_exact,omitempty" jsonschema:"Optional exact HTTP path to match (mutually exclusive with path_prefix)"`
+	Method     string `json:"method,omitempty" jsonschema:"Optional HTTP method to match (e.g. GET, POST)"`
+	HitNumber  int    `json:"hit_number,omitempty" jsonschema:"Optional 1-based hit number for this rule"`
 }
 
 // RuleResponse defines the HTTP response returned when a rule matches.
 type RuleResponse struct {
-	Status     int               `json:"status"`
-	Headers    map[string]string `json:"headers,omitempty"`
-	Body       string            `json:"body,omitempty"`
-	BodyBase64 string            `json:"body_base64,omitempty"`
-	DelayMs    int               `json:"delay_ms,omitempty"`
+	Status     int               `json:"status" jsonschema:"HTTP status code (100-599, excluding 101)"`
+	Headers    map[string]string `json:"headers,omitempty" jsonschema:"Optional HTTP response headers"`
+	Body       string            `json:"body,omitempty" jsonschema:"Optional UTF-8 response body (mutually exclusive with body_base64 and echo)"`
+	BodyBase64 string            `json:"body_base64,omitempty" jsonschema:"Optional base64-encoded binary response body (mutually exclusive with body and echo)"`
+	Echo       bool              `json:"echo,omitempty" jsonschema:"When true, return incoming request metadata (method, host, path, query, headers, source_ip, tls) as JSON"`
+	DelayMs    int               `json:"delay_ms,omitempty" jsonschema:"Optional artificial delay in milliseconds"`
 }
 
 // NormalizedRule is a policy-validated response rule stored in Valkey.
@@ -35,27 +37,23 @@ type NormalizedRule struct {
 	Status      int               `json:"status"`
 	Headers     map[string]string `json:"headers"`
 	BodyBase64  string            `json:"body_base64"`
+	Echo        bool              `json:"echo,omitempty"`
 	ContentType string            `json:"content_type"`
 	DelayMs     int               `json:"delay_ms"`
 }
 
-var forbiddenResponseHeaders = map[string]struct{}{
-	"set-cookie":                {},
-	"content-security-policy":   {},
-	"x-content-type-options":    {},
-	"x-robots-tag":              {},
-	"transfer-encoding":         {},
-	"content-length":            {},
-	"connection":                {},
-	"keep-alive":                {},
-	"upgrade":                   {},
-	"proxy-authenticate":        {},
-	"proxy-authorization":       {},
-	"te":                        {},
-	"trailer":                   {},
-	"strict-transport-security": {},
-	"content-disposition":       {},
-	"refresh":                   {},
+// hopByHopResponseHeaders are always stripped regardless of tier policy because
+// allowing them would corrupt HTTP/1.1 connection framing on the capture listener.
+var hopByHopResponseHeaders = map[string]struct{}{
+	"transfer-encoding":   {},
+	"content-length":      {},
+	"connection":          {},
+	"keep-alive":          {},
+	"upgrade":             {},
+	"proxy-authenticate":  {},
+	"proxy-authorization": {},
+	"te":                  {},
+	"trailer":             {},
 }
 
 // IsReservedACMEHTTPPath reports whether rawPath targets the ACME HTTP-01 challenge path.
@@ -88,6 +86,9 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 	if match.Method != "" {
 		match.Method = strings.ToUpper(strings.TrimSpace(match.Method))
 	}
+	if match.PathPrefix != "" && match.PathExact != "" {
+		return NormalizedRule{}, nil, fmt.Errorf("specify either path_prefix or path_exact, not both")
+	}
 	if match.PathPrefix != "" {
 		if !strings.HasPrefix(match.PathPrefix, "/") {
 			return NormalizedRule{}, nil, fmt.Errorf("path_prefix must start with '/'")
@@ -96,27 +97,43 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 			return NormalizedRule{}, nil, fmt.Errorf("path_prefix %q is reserved for ACME HTTP-01 validation", match.PathPrefix)
 		}
 	}
+	if match.PathExact != "" {
+		if !strings.HasPrefix(match.PathExact, "/") {
+			return NormalizedRule{}, nil, fmt.Errorf("path_exact must start with '/'")
+		}
+		if IsReservedACMEHTTPPath(match.PathExact) {
+			return NormalizedRule{}, nil, fmt.Errorf("path_exact %q is reserved for ACME HTTP-01 validation", match.PathExact)
+		}
+	}
 
+	if resp.Echo && (resp.Body != "" || resp.BodyBase64 != "") {
+		return NormalizedRule{}, nil, fmt.Errorf("cannot specify body or body_base64 when echo is true")
+	}
 	if resp.Body != "" && resp.BodyBase64 != "" {
 		return NormalizedRule{}, nil, fmt.Errorf("specify either body or body_base64, not both")
 	}
 	var rawBody []byte
-	if resp.BodyBase64 != "" {
-		decoded, err := base64.StdEncoding.DecodeString(resp.BodyBase64)
-		if err != nil {
-			return NormalizedRule{}, nil, fmt.Errorf("invalid body_base64: %w", err)
+	if !resp.Echo {
+		if resp.BodyBase64 != "" {
+			decoded, err := base64.StdEncoding.DecodeString(resp.BodyBase64)
+			if err != nil {
+				return NormalizedRule{}, nil, fmt.Errorf("invalid body_base64: %w", err)
+			}
+			rawBody = decoded
+		} else {
+			rawBody = []byte(resp.Body)
 		}
-		rawBody = decoded
-	} else {
-		rawBody = []byte(resp.Body)
-	}
-	if len(rawBody) > pol.MaxResponseBodyBytes {
-		return NormalizedRule{}, nil, fmt.Errorf("response body exceeds %d byte limit", pol.MaxResponseBodyBytes)
+		if len(rawBody) > pol.MaxResponseBodyBytes {
+			return NormalizedRule{}, nil, fmt.Errorf("response body exceeds %d byte limit", pol.MaxResponseBodyBytes)
+		}
 	}
 
 	cleanHeaders := make(map[string]string, len(resp.Headers)+4)
 	enforced := make([]string, 0, 4)
 	contentType := "text/plain; charset=utf-8"
+	if resp.Echo {
+		contentType = "application/json; charset=utf-8"
+	}
 
 	for k, v := range resp.Headers {
 		key := strings.TrimSpace(k)
@@ -124,7 +141,9 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 			return NormalizedRule{}, nil, fmt.Errorf("invalid response header %q", k)
 		}
 		lower := strings.ToLower(key)
-		if _, blocked := forbiddenResponseHeaders[lower]; blocked {
+		_, hopBlocked := hopByHopResponseHeaders[lower]
+		_, policyBlocked := pol.DisallowedResponseHeaders[lower]
+		if hopBlocked || policyBlocked {
 			enforced = append(enforced, fmt.Sprintf("stripped:%s", lower))
 			continue
 		}
@@ -154,7 +173,7 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 		}
 	}
 	cleanHeaders["Content-Type"] = contentType
-	if mediaType == "application/octet-stream" {
+	if mediaType == "application/octet-stream" && pol.ForceAttachmentOnOctetStream {
 		cleanHeaders["Content-Disposition"] = "attachment"
 		enforced = append(enforced, "forced:content-disposition")
 	}
@@ -170,6 +189,7 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 		Status:      resp.Status,
 		Headers:     cleanHeaders,
 		BodyBase64:  base64.StdEncoding.EncodeToString(rawBody),
+		Echo:        resp.Echo,
 		ContentType: mediaType,
 		DelayMs:     resp.DelayMs,
 	}, enforced, nil
