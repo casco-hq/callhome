@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.casco-hq/callhome",
+  "title": "Callhome by Casco",
+  "description": "HTTP, HTTPS and DNS callback capture and webhook testing for coding agents. No signup or API key.",
+  "repository": {
+    "url": "https://github.com/casco-hq/callhome",
+    "source": "github"
+  },
+  "websiteUrl": "https://callhome.dev",
+  "version": "0.1.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.callhome.dev"
+    }
+  ]
+}
