@@ -1,0 +1,6 @@
+.git/
+.github/
+dist/
+*.test
+**/*_test.go
+.DS_Store

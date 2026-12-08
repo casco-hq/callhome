@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Documentation | callhome.dev</title>
+    <meta
+      name="description"
+      content="Complete MCP tools, REST/SSE API, addressing formats, capability-token privacy, and limits for callhome.dev."
+    />
+    <link rel="canonical" href="https://callhome.dev/docs" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="callhome.dev" />
+    <meta property="og:url" content="https://callhome.dev/docs" />
+    <meta property="og:title" content="Documentation | callhome.dev" />
+    <meta
+      property="og:description"
+      content="MCP tools, REST/SSE parity API, addressing formats, capability-token privacy, and limits for callhome.dev."
+    />
+    <meta property="og:image" content="https://callhome.dev/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Documentation | callhome.dev" />
+    <meta
+      name="twitter:description"
+      content="MCP tools, REST/SSE parity API, addressing formats, capability-token privacy, and limits for callhome.dev."
+    />
+    <meta name="twitter:image" content="https://callhome.dev/og-image.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./theme.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="./">
+          <span>callhome.dev</span>
+          <span class="brand-dot" aria-hidden="true"></span>
+        </a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="./docs.html" aria-current="page">Docs</a>
+          <a href="./#tools">Tools</a>
+          <a href="./#rest-api">REST API</a>
+          <a href="./llms.txt" class="mono-link">/llms.txt</a>
+          <a href="https://github.com/casco-hq/callhome" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark mode" aria-pressed="false">
+            <span>DARK</span>
+          </button>
+        </nav>
+      </header>
+
+      <div class="docs-layout">
+        <aside class="docs-sidebar" aria-label="Documentation sections">
+          <h2>Contents</h2>
+          <nav>
+            <a href="#quickstart">Quickstart</a>
+            <a href="#addressing">Addressing</a>
+            <a href="#privacy">Privacy Model</a>
+            <a href="#mcp-tools">MCP Reference</a>
+            <a href="#rest-reference">REST and SSE</a>
+            <a href="#limits">Limits and Safety</a>
+          </nav>
+        </aside>
+
+        <main class="docs-main">
+          <h1>Callhome Documentation</h1>
+          <p class="lead">
+            Callhome is an unauthenticated, MCP-first out-of-band (OOB) callback and webhook
+            testing service. It provides isolated HTTP, wildcard HTTPS (with JA4 fingerprinting),
+            and authoritative DNS endpoints.
+          </p>
+
+          <section class="docs-block" id="quickstart">
+            <h2>Quickstart</h2>
+            <p>Connect directly to the Streamable HTTP MCP endpoint with no login or API key:</p>
+            <div class="code-panel">
+              <div class="code-panel-bar">
+                <span class="spec-label">Claude Code / Cursor / Codex / Antigravity</span>
+              </div>
+              <pre># Claude Code
+claude mcp add --transport http callhome https://mcp.callhome.dev
+
+# Cursor (mcp.json)
+{ "mcpServers": { "callhome": { "url": "https://mcp.callhome.dev" } } }
+
+# Codex (~/.codex/config.toml)
+[mcp_servers.callhome]
+url = "https://mcp.callhome.dev"
+
+# Antigravity (~/.gemini/config/mcp_config.json or .agents/mcp_config.json)
+{ "mcpServers": { "callhome": { "serverUrl": "https://mcp.callhome.dev" } } }</pre>
+            </div>
+          </section>
+
+          <section class="docs-block" id="addressing">
+            <h2>Addressing and Probe Labels</h2>
+            <p>
+              Each inbox receives a 20-character lowercase Crockford base32
+              <code class="inline-code">inbox_id</code> (~100 bits of entropy). Probe labels
+              (<code class="inline-code">^[a-z0-9][a-z0-9-]{0,39}$</code>, no
+              <code class="inline-code">--</code>) can be registered with
+              <code class="inline-code">mint_probe</code> or constructed locally.
+            </p>
+            <div class="catalog-wrap">
+              <div class="table-scroll">
+                <table class="spec-table">
+                  <thead>
+                    <tr>
+                      <th>Format</th>
+                      <th>Address</th>
+                      <th>Behavior</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Base HTTPS / HTTP</td>
+                      <td class="mono-cell">https://&lt;inbox_id&gt;.cbrecv.net/&lt;path&gt;</td>
+                      <td>Covered by wildcard TLS (*.cbrecv.net)</td>
+                    </tr>
+                    <tr>
+                      <td>Labeled HTTPS / HTTP</td>
+                      <td class="mono-cell">https://&lt;label&gt;--&lt;inbox_id&gt;.cbrecv.net/&lt;path&gt;</td>
+                      <td>Single DNS label (63 chars max) for strict TLS verification</td>
+                    </tr>
+                    <tr>
+                      <td>Path fallback</td>
+                      <td class="mono-cell">https://cbrecv.net/i/&lt;inbox_id&gt;/&lt;label&gt;/&lt;path&gt;</td>
+                      <td>Works when wildcard subdomains are blocked</td>
+                    </tr>
+                    <tr>
+                      <td>Authoritative DNS</td>
+                      <td class="mono-cell">&lt;label&gt;.&lt;inbox_id&gt;.cbrecv.net</td>
+                      <td>UDP and TCP 53, supports nested labels and EDNS Client Subnet</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <section class="docs-block" id="privacy">
+            <h2>Privacy and Capability Tokens</h2>
+            <p>
+              Callback URLs containing <code class="inline-code">inbox_id</code> are write-only.
+              Reading captured requests or setting response rules requires the 256-bit
+              <code class="inline-code">secret_token</code> (<code class="inline-code">ch_sec_...</code>)
+              returned once by <code class="inline-code">create_inbox</code> and stored as a
+              SHA-256 hash. Inside one MCP session, the server binds the inbox automatically so
+              subsequent tool calls can omit both <code class="inline-code">inbox_id</code> and
+              <code class="inline-code">secret_token</code>.
+            </p>
+            <p>
+              Pass <code class="inline-code">redact_sensitive_headers: true</code> to
+              <code class="inline-code">create_inbox</code> to hash
+              <code class="inline-code">Authorization</code>,
+              <code class="inline-code">Proxy-Authorization</code>,
+              <code class="inline-code">Cookie</code>,
+              <code class="inline-code">Set-Cookie</code>,
+              <code class="inline-code">X-Api-Key</code>, and
+              <code class="inline-code">X-Auth-Token</code> before storage.
+            </p>
+          </section>
+
+          <section class="docs-block" id="mcp-tools">
+            <h2>MCP Tools and Resources</h2>
+            <h3>create_inbox</h3>
+            <p>
+              Inputs: <code class="inline-code">ttl_seconds</code> (60 to 7200, default 1800),
+              <code class="inline-code">label</code> (max 64 chars),
+              <code class="inline-code">redact_sensitive_headers</code> (boolean). Returns
+              <code class="inline-code">inbox_id</code>, <code class="inline-code">secret_token</code>,
+              <code class="inline-code">https_url</code>, <code class="inline-code">http_url</code>,
+              <code class="inline-code">path_url</code>, <code class="inline-code">dns_host</code>,
+              <code class="inline-code">expires_at</code>, and <code class="inline-code">limits</code>.
+            </p>
+            <h3>mint_probe</h3>
+            <p>
+              Inputs: <code class="inline-code">label</code> (required),
+              <code class="inline-code">note</code> (max 256 chars), optional
+              <code class="inline-code">inbox_id</code> and <code class="inline-code">secret_token</code>.
+            </p>
+            <h3>wait_for_callback</h3>
+            <p>
+              Inputs: <code class="inline-code">match</code> (<code class="inline-code">label</code>,
+              <code class="inline-code">protocol</code>, <code class="inline-code">method</code>,
+              <code class="inline-code">path_prefix</code>, <code class="inline-code">header_contains</code>,
+              <code class="inline-code">body_contains</code>),
+              <code class="inline-code">after_seq</code>, <code class="inline-code">min_count</code> (1 to 10),
+              <code class="inline-code">timeout_ms</code> (default 15000, max 25000),
+              <code class="inline-code">exclude_noise</code> (default true).
+            </p>
+            <h3>list_interactions</h3>
+            <p>
+              Inputs: <code class="inline-code">after_seq</code>, <code class="inline-code">limit</code>
+              (default 20, max 50), <code class="inline-code">filter</code>,
+              <code class="inline-code">exclude_noise</code> (default true).
+            </p>
+            <h3>get_interaction</h3>
+            <p>
+              Inputs: <code class="inline-code">interaction_id</code> (required),
+              <code class="inline-code">body_offset</code> (default 0),
+              <code class="inline-code">body_max_bytes</code> (default 8192, max 65536),
+              <code class="inline-code">include_raw_wire</code> (boolean).
+            </p>
+            <h3>set_response_rule</h3>
+            <p>
+              Inputs: <code class="inline-code">match</code> (<code class="inline-code">label</code>,
+              <code class="inline-code">path_prefix</code>, <code class="inline-code">method</code>,
+              <code class="inline-code">hit_number</code>) and
+              <code class="inline-code">response</code> (<code class="inline-code">status</code>,
+              <code class="inline-code">headers</code>, <code class="inline-code">body</code> or
+              <code class="inline-code">body_base64</code>, <code class="inline-code">delay_ms</code>).
+            </p>
+            <h3>set_dns_rule</h3>
+            <p>
+              Inputs: <code class="inline-code">match</code> (<code class="inline-code">label</code>
+              such as <code class="inline-code">verify</code> or <code class="inline-code">_dmarc</code>,
+              optional <code class="inline-code">qtype</code>) and
+              <code class="inline-code">response</code> (<code class="inline-code">type</code> +
+              <code class="inline-code">values</code>, <code class="inline-code">records</code>, or
+              <code class="inline-code">sequence</code> for <code class="inline-code">A</code>,
+              <code class="inline-code">AAAA</code>, <code class="inline-code">TXT</code>,
+              <code class="inline-code">CNAME</code>, <code class="inline-code">MX</code>,
+              <code class="inline-code">NXDOMAIN</code>, or <code class="inline-code">NODATA</code>;
+              <code class="inline-code">ttl_seconds</code> 1 to 300, default 5).
+            </p>
+            <h3>extend_inbox / delete_inbox</h3>
+            <p>
+              <code class="inline-code">extend_inbox</code> renews TTL up to 2 times (4 hours max total).
+              <code class="inline-code">delete_inbox</code> purges all inbox state immediately.
+            </p>
+            <h3>MCP Resources</h3>
+            <p>
+              <code class="inline-code">callback://session/inboxes</code> lists active session inboxes.
+              <code class="inline-code">callback://inboxes/{inbox_id}/summary</code> returns protocol
+              counts and supports <code class="inline-code">resources/subscribe</code>.
+            </p>
+          </section>
+
+          <section class="docs-block" id="rest-reference">
+            <h2>REST and SSE API</h2>
+            <p>
+              Send <code class="inline-code">Authorization: Bearer &lt;secret_token&gt;</code> (or
+              <code class="inline-code">X-Callhome-Secret</code>) on inbox-scoped routes.
+            </p>
+            <div class="catalog-wrap">
+              <div class="table-scroll">
+                <table class="spec-table">
+                  <thead>
+                    <tr>
+                      <th>Route</th>
+                      <th>Purpose</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><td class="mono-cell">POST /v1/inboxes</td><td>Create inbox (unauthenticated)</td></tr>
+                    <tr><td class="mono-cell">GET /v1/inboxes/{id}</td><td>Fetch inbox summary and counters</td></tr>
+                    <tr><td class="mono-cell">POST /v1/inboxes/{id}/probes</td><td>Register a labeled probe</td></tr>
+                    <tr><td class="mono-cell">GET /v1/inboxes/{id}/interactions</td><td>List captured interactions with cursor</td></tr>
+                    <tr><td class="mono-cell">GET /v1/inboxes/{id}/interactions/{int_id}</td><td>Inspect full headers, wire bytes, and body slice</td></tr>
+                    <tr><td class="mono-cell">POST /v1/inboxes/{id}/wait</td><td>Blocking wait_for_callback</td></tr>
+                    <tr><td class="mono-cell">GET /v1/inboxes/{id}/stream</td><td>Server-Sent Events live interaction stream</td></tr>
+                    <tr><td class="mono-cell">POST /v1/inboxes/{id}/rules</td><td>Create or update a mock response rule</td></tr>
+                    <tr><td class="mono-cell">DELETE /v1/inboxes/{id}/rules/{rule_id}</td><td>Delete a response rule</td></tr>
+                    <tr><td class="mono-cell">POST /v1/inboxes/{id}/dns-rules</td><td>Create or update a custom authoritative DNS rule</td></tr>
+                    <tr><td class="mono-cell">GET /v1/inboxes/{id}/dns-rules</td><td>List active custom DNS rules</td></tr>
+                    <tr><td class="mono-cell">DELETE /v1/inboxes/{id}/dns-rules/{rule_id}</td><td>Delete a custom DNS rule</td></tr>
+                    <tr><td class="mono-cell">POST /v1/inboxes/{id}/extend</td><td>Extend inbox TTL</td></tr>
+                    <tr><td class="mono-cell">DELETE /v1/inboxes/{id}</td><td>Purge inbox immediately</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <section class="docs-block" id="limits">
+            <h2>Public Tier Limits and Safety Rules</h2>
+            <div class="spec-sheet-block">
+              <ul class="kv-list">
+                <li><span class="kv-key">Active inboxes per IP (IPv4 /32, IPv6 /64)</span><span class="kv-val">10 active / 30 per hour</span></li>
+                <li><span class="kv-key">Inbox TTL</span><span class="kv-val">30m default, 2h max, 4h total</span></li>
+                <li><span class="kv-key">Interactions / captured HTTP body</span><span class="kv-val">200 ring buffer / 128 KB max</span></li>
+                <li><span class="kv-key">Custom response rules / body / delay</span><span class="kv-val">20 rules / 32 KB / 10,000 ms</span></li>
+                <li><span class="kv-key">Custom DNS rules / TTL</span><span class="kv-val">20 rules / 1s to 300s (public IPs only)</span></li>
+                <li><span class="kv-key">Concurrent wait_for_callback</span><span class="kv-val">3 per IP, 1 per inbox (25s max)</span></li>
+                <li><span class="kv-key">Forced response headers</span><span class="kv-val">CSP sandbox, nosniff, noindex</span></li>
+                <li><span class="kv-key">Blocked response types (public tier)</span><span class="kv-val">text/html, image/svg+xml, Set-Cookie</span></li>
+                <li><span class="kv-key">Blocked 3xx redirects (public tier)</span><span class="kv-val">Loopback, RFC1918, link-local, IMDS, non-HTTP</span></li>
+              </ul>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <footer class="site-footer">
+        <span
+          >callhome.dev · Documentation · Built by
+          <a href="https://casco.com" target="_blank" rel="noopener noreferrer">Casco</a></span
+        >
+        <div class="footer-links">
+          <a href="./">Home</a>
+          <a href="./llms.txt">/llms.txt</a>
+          <a href="./skill.md">/skill.md</a>
+          <a href="https://github.com/casco-hq/callhome" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </footer>
+    </div>
+  </body>
+</html>

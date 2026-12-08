@@ -1,0 +1,365 @@
+/* Tool catalog, spec sheets, code plates, docs layout, and responsive rules */
+
+/* Content Sections Below the Fold */
+.spec-section {
+  margin-top: 64px;
+}
+
+.section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1.5px solid var(--rule-strong);
+  margin-bottom: 24px;
+}
+
+.section-header h2 {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  text-transform: uppercase;
+}
+
+.section-header p {
+  margin: 0;
+  max-width: 60ch;
+  font-size: 0.94rem;
+  color: var(--ink-secondary);
+}
+
+.catalog-wrap {
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  overflow-x: auto;
+}
+
+.catalog-wrap .spec-table td:nth-child(2) {
+  white-space: nowrap;
+}
+
+.tool-name {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.mode-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.mode-tag.primary {
+  border-color: var(--vermilion-text);
+  color: var(--vermilion-text);
+  background: var(--vermilion-tint);
+}
+
+.mode-tag.cobalt {
+  border-color: var(--cobalt-text);
+  color: var(--cobalt-text);
+  background: var(--cobalt-tint);
+}
+
+.mode-tag.emerald {
+  border-color: var(--emerald-text);
+  color: var(--emerald-text);
+  background: var(--emerald-tint);
+}
+
+/* Two-column technical specification layout */
+.split-spec {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 32px;
+  align-items: stretch;
+}
+
+.spec-sheet-block {
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.spec-sheet-title {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--rule-strong);
+  background: var(--surface-muted);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.kv-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kv-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 20px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.9rem;
+}
+
+.kv-list li:last-child {
+  border-bottom: 0;
+}
+
+.kv-key {
+  color: var(--ink-secondary);
+}
+
+.kv-val {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: right;
+  color: var(--ink);
+}
+
+.rule-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule-list li {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.rule-list li:last-child {
+  border-bottom: 0;
+}
+
+.rule-list strong {
+  color: var(--ink);
+}
+
+.code-panel {
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.code-panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-muted);
+}
+
+.code-panel pre {
+  margin: 0;
+  padding: 16px;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.58;
+  overflow-x: auto;
+  color: var(--ink);
+  flex: 1;
+}
+
+/* Docs Layout */
+.docs-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 48px;
+  padding-top: 36px;
+  align-items: start;
+}
+
+.docs-sidebar {
+  position: sticky;
+  top: 24px;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  border-radius: var(--radius-xs);
+  padding: 14px 16px;
+}
+
+.docs-sidebar h2 {
+  margin: 0 0 10px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}
+
+.docs-sidebar nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.docs-sidebar a {
+  text-decoration: none;
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+  padding: 3px 0;
+}
+
+.docs-sidebar a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.docs-main {
+  min-width: 0;
+}
+
+.docs-main h1 {
+  margin: 0;
+  font-size: clamp(2rem, 3.6vw, 2.8rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+}
+
+.docs-main > p.lead {
+  margin: 14px 0 32px;
+  max-width: 68ch;
+  font-size: 1.04rem;
+  color: var(--ink-secondary);
+}
+
+.docs-block {
+  margin-top: 44px;
+  padding-top: 28px;
+  border-top: 1px solid var(--rule);
+}
+
+.docs-block h2 {
+  margin: 0 0 14px;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.docs-block h3 {
+  margin: 24px 0 8px;
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.docs-block p {
+  margin: 0 0 14px;
+  max-width: 72ch;
+  color: var(--ink-secondary);
+}
+
+.inline-code {
+  padding: 1px 5px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  font-size: 0.85em;
+  color: var(--ink);
+}
+
+/* Responsive */
+@media (max-width: 960px) {
+  .page-shell {
+    padding: 0 20px 64px;
+  }
+
+  .hero {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding: 28px 0 24px;
+  }
+
+  .signal-bus {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding-bottom: 14px;
+  }
+
+  .bus-wire {
+    display: none;
+  }
+
+  .live-endpoints-grid,
+  .split-spec,
+  .trace-detail-box,
+  .docs-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .endpoint-cell {
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .endpoint-cell:last-child {
+    border-bottom: 0;
+  }
+
+  .docs-sidebar {
+    position: static;
+  }
+}
+
+@media (max-width: 680px) {
+  .topbar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 16px 0 14px;
+  }
+
+  .nav-links {
+    gap: 16px;
+    font-size: 0.9rem;
+  }
+
+  .catalog-wrap .spec-table,
+  .trace-panel .spec-table {
+    min-width: 620px;
+  }
+
+  .kv-list li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .kv-val {
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+}

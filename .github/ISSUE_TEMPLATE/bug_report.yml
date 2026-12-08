@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a bug in Callhome or its MCP/REST/DNS capture behavior
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands, MCP tool calls, or curl requests to reproduce the issue.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: Hosted (callhome.dev) or self-hosted (Go version / Docker image / OS).
+    validations:
+      required: true
