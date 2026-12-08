@@ -308,6 +308,11 @@ func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method,
 		}
 		// Re-enforce security headers at response time as defense-in-depth.
 		for k, v := range h.pol.ForceSecurityHeaders {
+			for existing := range merged {
+				if strings.EqualFold(existing, k) {
+					delete(merged, existing)
+				}
+			}
 			merged[k] = v
 		}
 		return r.ID, r.Status, merged, decoded, r.DelayMs, r.Echo

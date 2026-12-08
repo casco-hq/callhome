@@ -87,10 +87,17 @@ func TestRuleExtensions_EchoPathExactCustomHeadersAndDNSSuffix(t *testing.T) {
 		"redact_sensitive_headers": true,
 	}, &created)
 
-	// 1. Exact path "/" rule must NOT shadow "/echo" even when installed first.
+	// 1. Broad prefix "/" rule (lower ID) must NOT shadow exact "/" or exact "/echo" rules.
+	var prefixOut api.SetResponseRuleOutput
+	callToolJSON(t, ctx, session, "set_response_rule", map[string]any{
+		"rule_id":  "rule_a_prefix",
+		"match":    map[string]any{"path_prefix": "/"},
+		"response": map[string]any{"status": 200, "body": "prefix-fallback"},
+	}, &prefixOut)
+
 	var exactOut api.SetResponseRuleOutput
 	callToolJSON(t, ctx, session, "set_response_rule", map[string]any{
-		"rule_id": "rule_root_exact",
+		"rule_id": "rule_m_root_exact",
 		"match":   map[string]any{"path_exact": "/"},
 		"response": map[string]any{
 			"status": 200,
@@ -102,10 +109,10 @@ func TestRuleExtensions_EchoPathExactCustomHeadersAndDNSSuffix(t *testing.T) {
 		},
 	}, &exactOut)
 
-	// 2. Echo rule on "/echo" reflects method, path, query, redacted headers, and source IP.
+	// 2. Echo rule on exact "/echo" (higher ID) beats prefix "/" and reflects request metadata.
 	var echoOut api.SetResponseRuleOutput
 	callToolJSON(t, ctx, session, "set_response_rule", map[string]any{
-		"rule_id":  "rule_echo",
+		"rule_id":  "rule_z_echo",
 		"match":    map[string]any{"path_exact": "/echo"},
 		"response": map[string]any{"status": 200, "echo": true},
 	}, &echoOut)
@@ -139,6 +146,13 @@ func TestRuleExtensions_EchoPathExactCustomHeadersAndDNSSuffix(t *testing.T) {
 	}
 	if got := rootResp.Header.Get("Refresh"); got != "0; url=https://example.com" {
 		t.Fatalf("expected Refresh header on self-hosted policy, got %q", got)
+	}
+
+	otherResp := doReq("/other", nil)
+	otherBody, _ := io.ReadAll(otherResp.Body)
+	_ = otherResp.Body.Close()
+	if string(otherBody) != "prefix-fallback" {
+		t.Fatalf("expected prefix-fallback body for /other, got %q", string(otherBody))
 	}
 
 	echoResp := doReq("/echo?foo=bar", map[string]string{
@@ -180,13 +194,27 @@ func TestRuleExtensions_EchoPathExactCustomHeadersAndDNSSuffix(t *testing.T) {
 		t.Fatalf("expected at least 2 recorded HTTP interactions, got %d", len(listOut.Interactions))
 	}
 
-	// 3. DNS label_suffix matches exact suffix and multi-level subdomains on dot boundaries only.
+	// 3. DNS specificity: exact label > label_suffix > catch-all even when broader rules have lower IDs.
+	var dnsCatchallOut api.SetDNSRuleOutput
+	callToolJSON(t, ctx, session, "set_dns_rule", map[string]any{
+		"rule_id":  "dns_a_catchall",
+		"match":    map[string]any{},
+		"response": map[string]any{"type": "A", "values": []string{"10.10.10.1"}},
+	}, &dnsCatchallOut)
+
 	var dnsRuleOut api.SetDNSRuleOutput
 	callToolJSON(t, ctx, session, "set_dns_rule", map[string]any{
-		"rule_id":  "dns_suffix_rule",
+		"rule_id":  "dns_m_suffix",
 		"match":    map[string]any{"label_suffix": "exfil"},
 		"response": map[string]any{"type": "A", "values": []string{"10.10.10.10"}},
 	}, &dnsRuleOut)
+
+	var dnsExactOut api.SetDNSRuleOutput
+	callToolJSON(t, ctx, session, "set_dns_rule", map[string]any{
+		"rule_id":  "dns_z_exact",
+		"match":    map[string]any{"label": "pin.exfil"},
+		"response": map[string]any{"type": "A", "values": []string{"10.10.10.99"}},
+	}, &dnsExactOut)
 
 	queryA := func(fqdn string) string {
 		t.Helper()
@@ -205,13 +233,16 @@ func TestRuleExtensions_EchoPathExactCustomHeadersAndDNSSuffix(t *testing.T) {
 		return ""
 	}
 
+	if got := queryA("pin.exfil." + created.DNSHost); got != "10.10.10.99" {
+		t.Fatalf("expected exact label rule to beat suffix rule (10.10.10.99), got %q", got)
+	}
 	if got := queryA("chunk1.chunk2.exfil." + created.DNSHost); got != "10.10.10.10" {
-		t.Fatalf("expected multi-label suffix match 10.10.10.10, got %q", got)
+		t.Fatalf("expected multi-label suffix match 10.10.10.10 to beat catch-all, got %q", got)
 	}
 	if got := queryA("exfil." + created.DNSHost); got != "10.10.10.10" {
-		t.Fatalf("expected exact suffix match 10.10.10.10, got %q", got)
+		t.Fatalf("expected exact suffix match 10.10.10.10 to beat catch-all, got %q", got)
 	}
-	if got := queryA("notexfil." + created.DNSHost); got != "127.0.0.1" {
-		t.Fatalf("expected dot-boundary non-match to return default capture IP 127.0.0.1, got %q", got)
+	if got := queryA("notexfil." + created.DNSHost); got != "10.10.10.1" {
+		t.Fatalf("expected dot-boundary non-match to fall through to catch-all 10.10.10.1, got %q", got)
 	}
 }

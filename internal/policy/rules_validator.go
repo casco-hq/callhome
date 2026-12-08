@@ -174,11 +174,13 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 	}
 	cleanHeaders["Content-Type"] = contentType
 	if mediaType == "application/octet-stream" && pol.ForceAttachmentOnOctetStream {
+		deleteHeaderCaseInsensitive(cleanHeaders, "Content-Disposition")
 		cleanHeaders["Content-Disposition"] = "attachment"
 		enforced = append(enforced, "forced:content-disposition")
 	}
 
 	for fk, fv := range pol.ForceSecurityHeaders {
+		deleteHeaderCaseInsensitive(cleanHeaders, fk)
 		cleanHeaders[fk] = fv
 		enforced = append(enforced, fmt.Sprintf("forced:%s", strings.ToLower(fk)))
 	}
@@ -193,6 +195,14 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 		ContentType: mediaType,
 		DelayMs:     resp.DelayMs,
 	}, enforced, nil
+}
+
+func deleteHeaderCaseInsensitive(headers map[string]string, target string) {
+	for existing := range headers {
+		if strings.EqualFold(existing, target) {
+			delete(headers, existing)
+		}
+	}
 }
 
 // ValidateRedirectLocation blocks non-HTTP(S) schemes and private/loopback/link-local/IMDS targets.

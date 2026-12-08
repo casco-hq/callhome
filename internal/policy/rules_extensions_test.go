@@ -96,6 +96,49 @@ func TestValidateAndNormalizeRule_DisallowedHeadersAndOctetStreamPolicy(t *testi
 	if _, ok := rule2.Headers["Content-Length"]; ok {
 		t.Fatalf("expected hop-by-hop Content-Length always stripped")
 	}
+
+	// Relaxing disallowed_response_headers while keeping forced headers must replace caller headers
+	// case-insensitively instead of emitting duplicate keys.
+	ovForced, err := ParseOverrideJSON([]byte(`{
+		"name": "partial-override",
+		"disallowed_response_headers": []
+	}`))
+	if err != nil {
+		t.Fatalf("ParseOverrideJSON(partial): %v", err)
+	}
+	partialPol, err := ApplyOverride(anon, ovForced)
+	if err != nil {
+		t.Fatalf("ApplyOverride(partial): %v", err)
+	}
+	rule3, _, err := ValidateAndNormalizeRule(
+		"r_dedup",
+		RuleMatch{},
+		RuleResponse{
+			Status: 200,
+			Headers: map[string]string{
+				"Content-Type":           "application/octet-stream",
+				"content-disposition":    "inline",
+				"x-content-type-options": "allow-sniff",
+			},
+			Body: "raw",
+		},
+		partialPol,
+	)
+	if err != nil {
+		t.Fatalf("unexpected error on partial policy: %v", err)
+	}
+	if _, dup := rule3.Headers["content-disposition"]; dup {
+		t.Fatalf("expected lowercase content-disposition replaced by forced header, got %+v", rule3.Headers)
+	}
+	if got := rule3.Headers["Content-Disposition"]; got != "attachment" {
+		t.Fatalf("expected forced Content-Disposition=attachment, got %q", got)
+	}
+	if _, dup := rule3.Headers["x-content-type-options"]; dup {
+		t.Fatalf("expected lowercase x-content-type-options replaced by forced header, got %+v", rule3.Headers)
+	}
+	if got := rule3.Headers["X-Content-Type-Options"]; got != "nosniff" {
+		t.Fatalf("expected forced X-Content-Type-Options=nosniff, got %q", got)
+	}
 }
 
 func TestValidateAndNormalizeRule_EchoAndPathExact(t *testing.T) {
