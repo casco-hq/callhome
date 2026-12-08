@@ -7,7 +7,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/callhome ./cmd/callhome
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates libcap \
   && adduser -D -H -u 10001 callhome
 COPY --from=builder /out/callhome /usr/local/bin/callhome
