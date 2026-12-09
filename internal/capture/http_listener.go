@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -126,7 +127,7 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 
 	// Evaluate response rules before writing response.
 	// Never execute user response rules on /.well-known/acme-challenge/ so anonymous callers cannot satisfy HTTP-01.
-	matchedRule, ruleStatus, ruleHeaders, ruleBody, ruleDelay := h.evaluateRules(ctx, parsed.InboxID, parsed.Label, req.Method, req.Path, parsed.EffectivePath)
+	matchedRule, ruleStatus, ruleHeaders, ruleBody, ruleDelay, ruleEcho := h.evaluateRules(ctx, parsed.InboxID, parsed.Label, req.Method, req.Path, parsed.EffectivePath)
 
 	// Build interaction summary + blob and persist before returning response for causal consistency.
 	now := time.Now().UTC()
@@ -139,6 +140,15 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 	rawWire := req.RawWire
 	if meta.RedactSensitiveHeaders {
 		rawWire = rebuildRedactedWire(req.RequestLine, headers, req.Body)
+	}
+
+	effectivePath := ""
+	if parsed.EffectivePath != "" && parsed.EffectivePath != req.Path {
+		effectivePath = parsed.EffectivePath
+	}
+
+	if ruleEcho {
+		ruleBody = buildEchoResponseBody(req, headers, host, effectivePath, remoteIP, tlsSummary)
 	}
 
 	var queryKeys []string
@@ -159,11 +169,6 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 			probeNote = p.Note
 		}
 		pCancel()
-	}
-
-	effectivePath := ""
-	if parsed.EffectivePath != "" && parsed.EffectivePath != req.Path {
-		effectivePath = parsed.EffectivePath
 	}
 
 	summary := store.InteractionSummary{
@@ -252,7 +257,7 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 	writeHTTPResponse(conn, ruleStatus, ruleHeaders, ruleBody)
 }
 
-func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method, rawPath, effectivePath string) (ruleID string, status int, headers map[string]string, body []byte, delayMs int) {
+func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method, rawPath, effectivePath string) (ruleID string, status int, headers map[string]string, body []byte, delayMs int, echo bool) {
 	status = http.StatusOK
 	headers = make(map[string]string, len(h.pol.ForceSecurityHeaders)+1)
 	headers["Content-Type"] = "text/plain; charset=utf-8"
@@ -261,14 +266,14 @@ func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method,
 	}
 
 	if policy.IsReservedACMEHTTPPath(rawPath) || policy.IsReservedACMEHTTPPath(effectivePath) {
-		return "", http.StatusNotFound, headers, nil, 0
+		return "", http.StatusNotFound, headers, nil, 0, false
 	}
 
 	rCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	rules, err := h.store.ListRules(rCtx, inboxID)
 	cancel()
 	if err != nil || len(rules) == 0 {
-		return "", status, headers, nil, 0
+		return "", status, headers, nil, 0, false
 	}
 
 	for _, r := range rules {
@@ -281,6 +286,9 @@ func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method,
 		if r.Match.PathPrefix != "" && !strings.HasPrefix(effectivePath, r.Match.PathPrefix) {
 			continue
 		}
+		if r.Match.PathExact != "" && effectivePath != r.Match.PathExact {
+			continue
+		}
 		if r.Match.HitNumber > 0 {
 			hCtx, hCancel := context.WithTimeout(ctx, 500*time.Millisecond)
 			hitNum, err := h.store.IncrementRuleHit(hCtx, inboxID, r.ID)
@@ -290,19 +298,63 @@ func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method,
 			}
 		}
 
-		decoded, _ := base64.StdEncoding.DecodeString(r.BodyBase64)
+		var decoded []byte
+		if !r.Echo {
+			decoded, _ = base64.StdEncoding.DecodeString(r.BodyBase64)
+		}
 		merged := make(map[string]string, len(r.Headers)+len(h.pol.ForceSecurityHeaders))
 		for k, v := range r.Headers {
 			merged[k] = v
 		}
 		// Re-enforce security headers at response time as defense-in-depth.
 		for k, v := range h.pol.ForceSecurityHeaders {
+			for existing := range merged {
+				if strings.EqualFold(existing, k) {
+					delete(merged, existing)
+				}
+			}
 			merged[k] = v
 		}
-		return r.ID, r.Status, merged, decoded, r.DelayMs
+		return r.ID, r.Status, merged, decoded, r.DelayMs, r.Echo
 	}
 
-	return "", status, headers, nil, 0
+	return "", status, headers, nil, 0, false
+}
+
+type echoResponsePayload struct {
+	Method        string              `json:"method"`
+	Host          string              `json:"host"`
+	Path          string              `json:"path"`
+	EffectivePath string              `json:"effective_path,omitempty"`
+	Query         url.Values          `json:"query"`
+	Headers       []policy.HeaderPair `json:"headers"`
+	SourceIP      string              `json:"source_ip"`
+	TLS           *store.TLSSummary   `json:"tls,omitempty"`
+}
+
+func buildEchoResponseBody(req rawHTTPRequest, headers []policy.HeaderPair, host, effectivePath, sourceIP string, tlsSummary *store.TLSSummary) []byte {
+	query := req.Query
+	if query == nil {
+		query = url.Values{}
+	}
+	if headers == nil {
+		headers = []policy.HeaderPair{}
+	}
+	payload := echoResponsePayload{
+		Method:        req.Method,
+		Host:          host,
+		Path:          req.Path,
+		EffectivePath: effectivePath,
+		Query:         query,
+		Headers:       headers,
+		SourceIP:      sourceIP,
+		TLS:           tlsSummary,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return []byte(`{}`)
+	}
+	return encoded
 }
 
 type rawHTTPRequest struct {

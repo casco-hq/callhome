@@ -991,7 +991,11 @@ func ruleSpecificity(r policy.NormalizedRule) int {
 	if r.Match.Method != "" {
 		score += 50
 	}
-	score += len(r.Match.PathPrefix)
+	if r.Match.PathExact != "" {
+		score += 500 + len(r.Match.PathExact)
+	} else {
+		score += len(r.Match.PathPrefix)
+	}
 	return score
 }
 
@@ -1001,7 +1005,9 @@ func dnsRuleSpecificity(r policy.NormalizedDNSRule) int {
 		score += 1000
 	}
 	if r.Match.Label != "" {
-		score += 100 + len(r.Match.Label)
+		score += 200 + len(r.Match.Label)
+	} else if r.Match.LabelSuffix != "" {
+		score += 100 + len(r.Match.LabelSuffix)
 	}
 	if r.Match.QType != "" {
 		score += 50

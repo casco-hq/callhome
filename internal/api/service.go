@@ -662,6 +662,22 @@ func (s *Service) SetDNSRule(ctx context.Context, auth AuthContext, in SetDNSRul
 		}
 		in.Match.Label = normalizedLabel
 	}
+	if in.Match.LabelSuffix != "" {
+		normalizedSuffix := strings.ToLower(strings.Trim(strings.TrimSpace(in.Match.LabelSuffix), "."))
+		if err := protocol.ValidateDNSLabel(normalizedSuffix); err != nil {
+			s.logger.Info("audit_event",
+				"audit", true,
+				"event_type", "audit.dns_rule_rejected",
+				"inbox_id", meta.ID,
+				"client_ip", auth.ClientIP,
+				"match", in.Match,
+				"response", in.Response,
+				"reason", "invalid match.label_suffix: "+err.Error(),
+			)
+			return SetDNSRuleOutput{}, fmt.Errorf("%w: invalid match.label_suffix: %v", ErrInvalidInput, err)
+		}
+		in.Match.LabelSuffix = normalizedSuffix
+	}
 
 	ruleID := strings.TrimSpace(in.RuleID)
 	if ruleID == "" {

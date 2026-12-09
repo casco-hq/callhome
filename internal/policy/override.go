@@ -53,10 +53,12 @@ type PolicyOverride struct {
 	InboxBurstRPS    *float64 `json:"inbox_burst_rps,omitempty"`
 	SourceIPBurstRPS *float64 `json:"source_ip_burst_rps,omitempty"`
 
-	AllowedResponseContentTypes *[]string          `json:"allowed_response_content_types,omitempty"`
-	BlockHTMLAndSVG             *bool              `json:"block_html_and_svg,omitempty"`
-	ForceSecurityHeaders        *map[string]string `json:"force_security_headers,omitempty"`
-	DisallowPrivateRedirects    *bool              `json:"disallow_private_redirects,omitempty"`
+	AllowedResponseContentTypes  *[]string          `json:"allowed_response_content_types,omitempty"`
+	DisallowedResponseHeaders    *[]string          `json:"disallowed_response_headers,omitempty"`
+	ForceAttachmentOnOctetStream *bool              `json:"force_attachment_on_octet_stream,omitempty"`
+	BlockHTMLAndSVG              *bool              `json:"block_html_and_svg,omitempty"`
+	ForceSecurityHeaders         *map[string]string `json:"force_security_headers,omitempty"`
+	DisallowPrivateRedirects     *bool              `json:"disallow_private_redirects,omitempty"`
 }
 
 // ParseOverrideJSON decodes a strict JSON policy override object, rejecting unknown fields
@@ -191,6 +193,20 @@ func ApplyOverride(base TierPolicy, ov PolicyOverride) (TierPolicy, error) {
 		}
 		out.AllowedResponseContentTypes = allowed
 	}
+	if ov.DisallowedResponseHeaders != nil {
+		disallowed := make(map[string]struct{}, len(*ov.DisallowedResponseHeaders))
+		for _, rawHeader := range *ov.DisallowedResponseHeaders {
+			key := strings.ToLower(strings.TrimSpace(rawHeader))
+			if key == "" || strings.ContainsAny(key, "\r\n:") {
+				return TierPolicy{}, fmt.Errorf("invalid disallowed_response_headers entry %q", rawHeader)
+			}
+			disallowed[key] = struct{}{}
+		}
+		out.DisallowedResponseHeaders = disallowed
+	}
+	if ov.ForceAttachmentOnOctetStream != nil {
+		out.ForceAttachmentOnOctetStream = *ov.ForceAttachmentOnOctetStream
+	}
 	if ov.BlockHTMLAndSVG != nil {
 		out.BlockHTMLAndSVG = *ov.BlockHTMLAndSVG
 	}
@@ -304,6 +320,12 @@ func clonePolicy(in TierPolicy) TierPolicy {
 		out.AllowedResponseContentTypes = make(map[string]struct{}, len(in.AllowedResponseContentTypes))
 		for k, v := range in.AllowedResponseContentTypes {
 			out.AllowedResponseContentTypes[k] = v
+		}
+	}
+	if in.DisallowedResponseHeaders != nil {
+		out.DisallowedResponseHeaders = make(map[string]struct{}, len(in.DisallowedResponseHeaders))
+		for k, v := range in.DisallowedResponseHeaders {
+			out.DisallowedResponseHeaders[k] = v
 		}
 	}
 	if in.ForceSecurityHeaders != nil {

@@ -345,6 +345,9 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 		if rule.Match.Label != "" && !strings.EqualFold(rule.Match.Label, parsed.Label) {
 			continue
 		}
+		if rule.Match.LabelSuffix != "" && !matchesDNSLabelSuffix(parsed.Label, rule.Match.LabelSuffix) {
+			continue
+		}
 		if len(rule.Steps) == 0 {
 			continue
 		}
@@ -648,4 +651,13 @@ func parseIPList(raw []string) []net.IP {
 		}
 	}
 	return out
+}
+
+func matchesDNSLabelSuffix(label, suffix string) bool {
+	lbl := strings.ToLower(strings.TrimSuffix(label, "."))
+	suf := strings.ToLower(strings.Trim(suffix, "."))
+	if lbl == "" || suf == "" {
+		return false
+	}
+	return lbl == suf || strings.HasSuffix(lbl, "."+suf)
 }

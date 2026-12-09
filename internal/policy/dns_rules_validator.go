@@ -27,9 +27,10 @@ var (
 
 // DNSRuleMatch specifies which incoming DNS queries match a custom DNS rule.
 type DNSRuleMatch struct {
-	Label     string `json:"label,omitempty" jsonschema:"Optional probe label (e.g. 'verify', '_dmarc', or 'a.b') to match; omit to match any query for the inbox"`
-	QType     string `json:"qtype,omitempty" jsonschema:"Optional DNS query type to match (A, AAAA, TXT, CNAME, MX); omit to infer from response records"`
-	HitNumber int    `json:"hit_number,omitempty" jsonschema:"Optional 1-based query hit number for this rule (requires tier with DNS rebinding enabled)"`
+	Label       string `json:"label,omitempty" jsonschema:"Optional exact probe label (e.g. 'verify', '_dmarc', or 'a.b') to match; omit to match any query for the inbox"`
+	LabelSuffix string `json:"label_suffix,omitempty" jsonschema:"Optional trailing DNS label suffix to match on dot boundaries (e.g. 'rebind' matches 'rebind' and 'data.rebind'; mutually exclusive with label)"`
+	QType       string `json:"qtype,omitempty" jsonschema:"Optional DNS query type to match (A, AAAA, TXT, CNAME, MX); omit to infer from response records"`
+	HitNumber   int    `json:"hit_number,omitempty" jsonschema:"Optional 1-based query hit number for this rule (requires tier with DNS rebinding enabled)"`
 }
 
 // DNSRecord defines a single authoritative DNS answer record (or NXDOMAIN/NODATA).
@@ -65,10 +66,24 @@ func ValidateAndNormalizeDNSRule(id string, match DNSRuleMatch, resp DNSRuleResp
 	}
 
 	match.Label = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(match.Label), "."))
+	match.LabelSuffix = strings.ToLower(strings.Trim(strings.TrimSpace(match.LabelSuffix), "."))
+	if match.Label != "" && match.LabelSuffix != "" {
+		return NormalizedDNSRule{}, fmt.Errorf("specify either match.label or match.label_suffix, not both")
+	}
 	if match.Label != "" {
 		for _, seg := range strings.Split(match.Label, ".") {
 			if seg == "_acme-challenge" {
 				return NormalizedDNSRule{}, fmt.Errorf("match.label %q uses reserved ACME DNS-01 label _acme-challenge", match.Label)
+			}
+		}
+	}
+	if match.LabelSuffix != "" {
+		for _, seg := range strings.Split(match.LabelSuffix, ".") {
+			if seg == "" {
+				return NormalizedDNSRule{}, fmt.Errorf("invalid match.label_suffix %q", match.LabelSuffix)
+			}
+			if seg == "_acme-challenge" {
+				return NormalizedDNSRule{}, fmt.Errorf("match.label_suffix %q uses reserved ACME DNS-01 label _acme-challenge", match.LabelSuffix)
 			}
 		}
 	}

@@ -124,7 +124,7 @@ Live streaming is available via `GET /v1/inboxes/{id}/stream` (SSE) and MCP reso
 
 ### Custom Policy Overrides (Self-Hosted)
 
-By default, Callhome runs with strict public-tier quotas and response guardrails. Private/self-hosted deployments can selectively override fields on top of those defaults by passing a JSON object via `CALLHOME_POLICY_FILE` or `CALLHOME_POLICY_JSON` (unknown keys fail fast on startup; omitted fields keep defaults; `0` disables per-IP inbox and MCP session quotas; `[]` clears `allowed_response_content_types`; `{}` disables `force_security_headers`):
+By default, Callhome runs with strict public-tier quotas and response guardrails. Private/self-hosted deployments can selectively override fields on top of those defaults by passing a JSON object via `CALLHOME_POLICY_FILE` or `CALLHOME_POLICY_JSON` (unknown keys fail fast on startup; omitted fields keep defaults; `0` disables per-IP inbox and MCP session quotas; `[]` clears `allowed_response_content_types` or `disallowed_response_headers`; `{}` disables `force_security_headers`; `false` disables `force_attachment_on_octet_stream`):
 
 ```json
 {
@@ -137,6 +137,8 @@ By default, Callhome runs with strict public-tier quotas and response guardrails
   "disallow_private_redirects": false,
   "block_html_and_svg": false,
   "allowed_response_content_types": [],
+  "disallowed_response_headers": [],
+  "force_attachment_on_octet_stream": false,
   "force_security_headers": {}
 }
 ```

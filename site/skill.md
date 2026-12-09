@@ -34,9 +34,9 @@ Use Callhome (`https://mcp.callhome.dev` / `https://callhome.dev`) whenever you 
 
 ## 4. Custom Responses and DNS Rules
 
-- **Mock HTTP responses** (`set_response_rule`): return custom status codes, headers, JSON/text bodies, or delays (up to 10,000 ms) matched by `label`, `path_prefix`, `method`, or `hit_number`.
+- **Mock HTTP responses** (`set_response_rule`): return custom status codes, headers, JSON/text bodies, dynamic JSON request reflection (`echo: true`), or delays (up to 10,000 ms) matched by `label`, `path_prefix`, `path_exact`, `method`, or `hit_number`.
   - Public tier enforces `Content-Security-Policy: sandbox`, strips `Set-Cookie`/`Refresh`, blocks `text/html` and `image/svg+xml`, and rejects redirects to private/IMDS IP ranges.
-- **Custom DNS answers** (`set_dns_rule`): serve custom `A`, `AAAA`, `TXT`, `CNAME`, `MX`, `NXDOMAIN`, or `NODATA` answers for `<label>.<inbox_id>.cbrecv.net` while still logging every DNS query.
+- **Custom DNS answers** (`set_dns_rule`): serve custom `A`, `AAAA`, `TXT`, `CNAME`, `MX`, `NXDOMAIN`, or `NODATA` answers for `<label>.<inbox_id>.cbrecv.net` matched by exact `label` or dot-boundary `label_suffix` while still logging every DNS query.
   - Public tier allows public IPs only and rejects `_acme-challenge` labels.
 
 ## 5. Hygiene
