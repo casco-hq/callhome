@@ -27,10 +27,12 @@ type TierPolicy struct {
 	MaxRulesPerInbox        int
 	MaxDNSRulesPerInbox     int
 
-	MinDNSTTLSeconds       int
-	MaxDNSTTLSeconds       int
-	AllowPrivateDNSAnswers bool
-	AllowDNSRebinding      bool
+	MinDNSTTLSeconds        int
+	MaxDNSTTLSeconds        int
+	AllowPrivateDNSAnswers  bool
+	AllowDNSRebinding       bool
+	AllowInboxACMEChallenge bool
+	AllowInboxCAA           bool
 
 	MaxResponseBodyBytes int
 	MaxResponseDelayMs   int
@@ -75,6 +77,8 @@ func AnonymousPolicy() TierPolicy {
 		MaxDNSTTLSeconds:             300,
 		AllowPrivateDNSAnswers:       false,
 		AllowDNSRebinding:            false,
+		AllowInboxACMEChallenge:      false,
+		AllowInboxCAA:                false,
 		MaxResponseBodyBytes:         32 * 1024,
 		MaxResponseDelayMs:           10_000,
 		DefaultWaitTimeoutMs:         15_000,

@@ -33,10 +33,12 @@ type PolicyOverride struct {
 	MaxRulesPerInbox        *int `json:"max_rules_per_inbox,omitempty"`
 	MaxDNSRulesPerInbox     *int `json:"max_dns_rules_per_inbox,omitempty"`
 
-	MinDNSTTLSeconds       *int  `json:"min_dns_ttl_seconds,omitempty"`
-	MaxDNSTTLSeconds       *int  `json:"max_dns_ttl_seconds,omitempty"`
-	AllowPrivateDNSAnswers *bool `json:"allow_private_dns_answers,omitempty"`
-	AllowDNSRebinding      *bool `json:"allow_dns_rebinding,omitempty"`
+	MinDNSTTLSeconds        *int  `json:"min_dns_ttl_seconds,omitempty"`
+	MaxDNSTTLSeconds        *int  `json:"max_dns_ttl_seconds,omitempty"`
+	AllowPrivateDNSAnswers  *bool `json:"allow_private_dns_answers,omitempty"`
+	AllowDNSRebinding       *bool `json:"allow_dns_rebinding,omitempty"`
+	AllowInboxACMEChallenge *bool `json:"allow_inbox_acme_challenge,omitempty"`
+	AllowInboxCAA           *bool `json:"allow_inbox_caa,omitempty"`
 
 	MaxResponseBodyBytes *int `json:"max_response_body_bytes,omitempty"`
 	MaxResponseDelayMs   *int `json:"max_response_delay_ms,omitempty"`
@@ -148,6 +150,12 @@ func ApplyOverride(base TierPolicy, ov PolicyOverride) (TierPolicy, error) {
 	}
 	if ov.AllowDNSRebinding != nil {
 		out.AllowDNSRebinding = *ov.AllowDNSRebinding
+	}
+	if ov.AllowInboxACMEChallenge != nil {
+		out.AllowInboxACMEChallenge = *ov.AllowInboxACMEChallenge
+	}
+	if ov.AllowInboxCAA != nil {
+		out.AllowInboxCAA = *ov.AllowInboxCAA
 	}
 	if ov.MaxResponseBodyBytes != nil {
 		out.MaxResponseBodyBytes = *ov.MaxResponseBodyBytes
