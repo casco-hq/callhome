@@ -29,20 +29,47 @@ type AuthContext struct {
 	ClientIP    string
 }
 
+type ServiceOption func(*Service)
+
+// WithCaptureDomains configures the full set of capture domains accepted when creating an inbox.
+func WithCaptureDomains(domains []string) ServiceOption {
+	return func(s *Service) {
+		for _, d := range domains {
+			norm := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(d), "."))
+			if norm != "" {
+				s.captureDomains[norm] = struct{}{}
+			}
+		}
+	}
+}
+
 type Service struct {
 	store                store.Store
 	pol                  policy.TierPolicy
 	defaultCaptureDomain string
+	captureDomains       map[string]struct{}
 	logger               *slog.Logger
 }
 
-func NewService(st store.Store, pol policy.TierPolicy, defaultCaptureDomain string, logger *slog.Logger) *Service {
-	return &Service{
+func NewService(st store.Store, pol policy.TierPolicy, defaultCaptureDomain string, logger *slog.Logger, opts ...ServiceOption) *Service {
+	normDefault := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(defaultCaptureDomain), "."))
+	domains := map[string]struct{}{}
+	if normDefault != "" {
+		domains[normDefault] = struct{}{}
+	}
+	svc := &Service{
 		store:                st,
 		pol:                  pol,
-		defaultCaptureDomain: defaultCaptureDomain,
+		defaultCaptureDomain: normDefault,
+		captureDomains:       domains,
 		logger:               logger,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(svc)
+		}
+	}
+	return svc
 }
 
 func (s *Service) Policy() policy.TierPolicy { return s.pol }
@@ -50,6 +77,7 @@ func (s *Service) Policy() policy.TierPolicy { return s.pol }
 type CreateInboxInput struct {
 	TTLSeconds             int    `json:"ttl_seconds,omitempty" jsonschema:"Inbox lifetime in seconds (default 1800, max 7200)"`
 	Label                  string `json:"label,omitempty" jsonschema:"Optional descriptive label for this inbox"`
+	Domain                 string `json:"domain,omitempty" jsonschema:"Optional capture domain for this inbox (must be configured in CALLHOME_CAPTURE_DOMAINS)"`
 	RedactSensitiveHeaders bool   `json:"redact_sensitive_headers,omitempty" jsonschema:"If true, hash Authorization, Cookie, and X-Api-Key headers before storage"`
 }
 
@@ -88,6 +116,13 @@ func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateIn
 	if len(in.Label) > 64 {
 		return CreateInboxOutput{}, fmt.Errorf("%w: label must be at most 64 characters", ErrInvalidInput)
 	}
+	domain := s.defaultCaptureDomain
+	if rawDomain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(in.Domain), ".")); rawDomain != "" {
+		if _, ok := s.captureDomains[rawDomain]; !ok {
+			return CreateInboxOutput{}, fmt.Errorf("%w: unsupported capture domain %q", ErrInvalidInput, in.Domain)
+		}
+		domain = rawDomain
+	}
 
 	inboxID, err := protocol.GenerateInboxID()
 	if err != nil {
@@ -102,7 +137,7 @@ func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateIn
 	meta := store.InboxMeta{
 		ID:                     inboxID,
 		SecretHash:             protocol.HashSecret(secret),
-		Domain:                 s.defaultCaptureDomain,
+		Domain:                 domain,
 		Label:                  strings.TrimSpace(in.Label),
 		Tier:                   s.pol.Name,
 		RedactSensitiveHeaders: in.RedactSensitiveHeaders,
@@ -628,7 +663,7 @@ type SetDNSRuleInput struct {
 	SecretToken string                 `json:"secret_token,omitempty" jsonschema:"Inbox capability secret (optional within same MCP session)"`
 	RuleID      string                 `json:"rule_id,omitempty" jsonschema:"Optional existing DNS rule ID to overwrite"`
 	Match       policy.DNSRuleMatch    `json:"match,omitempty" jsonschema:"Criteria to match inbound DNS queries (label, qtype, optional hit_number)"`
-	Response    policy.DNSRuleResponse `json:"response" jsonschema:"Custom authoritative DNS response (A, AAAA, TXT, CNAME, MX, NXDOMAIN, or NODATA)"`
+	Response    policy.DNSRuleResponse `json:"response" jsonschema:"Custom authoritative DNS response (A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, or NODATA)"`
 }
 
 type SetDNSRuleOutput struct {
@@ -648,7 +683,7 @@ func (s *Service) SetDNSRule(ctx context.Context, auth AuthContext, in SetDNSRul
 	}
 	if in.Match.Label != "" {
 		normalizedLabel := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(in.Match.Label), "."))
-		if err := protocol.ValidateDNSLabel(normalizedLabel); err != nil {
+		if err := protocol.ValidateDNSLabelWithOptions(normalizedLabel, s.pol.AllowInboxACMEChallenge); err != nil {
 			s.logger.Info("audit_event",
 				"audit", true,
 				"event_type", "audit.dns_rule_rejected",
@@ -664,7 +699,7 @@ func (s *Service) SetDNSRule(ctx context.Context, auth AuthContext, in SetDNSRul
 	}
 	if in.Match.LabelSuffix != "" {
 		normalizedSuffix := strings.ToLower(strings.Trim(strings.TrimSpace(in.Match.LabelSuffix), "."))
-		if err := protocol.ValidateDNSLabel(normalizedSuffix); err != nil {
+		if err := protocol.ValidateDNSLabelWithOptions(normalizedSuffix, s.pol.AllowInboxACMEChallenge); err != nil {
 			s.logger.Info("audit_event",
 				"audit", true,
 				"event_type", "audit.dns_rule_rejected",

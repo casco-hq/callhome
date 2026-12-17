@@ -161,10 +161,13 @@ func (h *dnsHandler) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	matchedRule := ""
 	handledByRule := false
 
-	// User DNS rules only apply to inbox-scoped queries and never override zone apex, NS, SOA, CAA, ANY (RFC 8482), or ACME challenge labels.
-	if parsed.InboxID != "" && !parsed.IsACMEChallenge && !parsed.IsZoneApex && !parsed.IsNSRecord &&
-		!protocol.HasReservedACMELabel(q.Name) &&
-		q.Qtype != dns.TypeANY && q.Qtype != dns.TypeSOA && q.Qtype != dns.TypeNS && q.Qtype != dns.TypeCAA {
+	// User DNS rules only apply to inbox-scoped queries and never override zone apex, NS, SOA, ANY (RFC 8482),
+	// zone-apex ACME challenges, or (unless enabled by policy) inbox-scoped ACME challenges and CAA queries.
+	allowRuleForQName := !parsed.IsACMEChallenge && !parsed.IsZoneApex && !parsed.IsNSRecord &&
+		(h.pol.AllowInboxACMEChallenge || !protocol.HasReservedACMELabel(q.Name))
+	allowRuleForQType := q.Qtype != dns.TypeANY && q.Qtype != dns.TypeSOA && q.Qtype != dns.TypeNS &&
+		(h.pol.AllowInboxCAA || q.Qtype != dns.TypeCAA)
+	if parsed.InboxID != "" && allowRuleForQName && allowRuleForQType {
 		matchedRule, handledByRule = h.applyDNSRules(r, resp, parsed, fqdn)
 	}
 
@@ -447,6 +450,15 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 					Preference: uint16(pref),
 					Mx:         dns.Fqdn(rec.Value),
 				})
+			case "CAA":
+				if flag, tag, val, err := policy.ParseCAARecordValue(rec.Value); err == nil {
+					resp.Answer = append(resp.Answer, &dns.CAA{
+						Hdr:   dns.RR_Header{Name: q.Name, Rrtype: dns.TypeCAA, Class: dns.ClassINET, Ttl: ttl},
+						Flag:  flag,
+						Tag:   tag,
+						Value: val,
+					})
+				}
 			}
 		}
 		if len(resp.Answer) == 0 {

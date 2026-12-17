@@ -77,6 +77,12 @@ func HasReservedACMELabel(name string) bool {
 // (single or dot-separated labels, allowing leading/internal underscores for _dmarc, _domainkey, etc.,
 // while reserving _acme-challenge for ACME DNS-01 validation).
 func ValidateDNSLabel(label string) error {
+	return ValidateDNSLabelWithOptions(label, false)
+}
+
+// ValidateDNSLabelWithOptions validates a relative DNS rule match label.
+// When allowACME is true, inbox-scoped _acme-challenge labels are permitted (zone apex remains protected).
+func ValidateDNSLabelWithOptions(label string, allowACME bool) error {
 	if label == "" {
 		return fmt.Errorf("label is required")
 	}
@@ -88,7 +94,7 @@ func ValidateDNSLabel(label string) error {
 		if seg == "" || len(seg) > 63 {
 			return fmt.Errorf("each dns label segment must be 1 to 63 characters")
 		}
-		if seg == "_acme-challenge" {
+		if !allowACME && seg == "_acme-challenge" {
 			return fmt.Errorf("dns label segment %q is reserved for ACME DNS-01 validation", seg)
 		}
 		if seg[0] == '-' || seg[len(seg)-1] == '-' {

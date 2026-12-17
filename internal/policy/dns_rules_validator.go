@@ -29,21 +29,21 @@ var (
 type DNSRuleMatch struct {
 	Label       string `json:"label,omitempty" jsonschema:"Optional exact probe label (e.g. 'verify', '_dmarc', or 'a.b') to match; omit to match any query for the inbox"`
 	LabelSuffix string `json:"label_suffix,omitempty" jsonschema:"Optional trailing DNS label suffix to match on dot boundaries (e.g. 'rebind' matches 'rebind' and 'data.rebind'; mutually exclusive with label)"`
-	QType       string `json:"qtype,omitempty" jsonschema:"Optional DNS query type to match (A, AAAA, TXT, CNAME, MX); omit to infer from response records"`
+	QType       string `json:"qtype,omitempty" jsonschema:"Optional DNS query type to match (A, AAAA, TXT, CNAME, MX, CAA); omit to infer from response records"`
 	HitNumber   int    `json:"hit_number,omitempty" jsonschema:"Optional 1-based query hit number for this rule (requires tier with DNS rebinding enabled)"`
 }
 
 // DNSRecord defines a single authoritative DNS answer record (or NXDOMAIN/NODATA).
 type DNSRecord struct {
-	Type     string `json:"type" jsonschema:"DNS record type: A, AAAA, TXT, CNAME, MX, NXDOMAIN, or NODATA"`
-	Value    string `json:"value,omitempty" jsonschema:"Record value: IPv4 for A, IPv6 for AAAA, string for TXT, hostname for CNAME/MX; omit for NXDOMAIN/NODATA"`
+	Type     string `json:"type" jsonschema:"DNS record type: A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, or NODATA"`
+	Value    string `json:"value,omitempty" jsonschema:"Record value: IPv4 for A, IPv6 for AAAA, string for TXT, hostname for CNAME/MX, '<flag> <tag> \"<value>\"' for CAA; omit for NXDOMAIN/NODATA"`
 	Priority int    `json:"priority,omitempty" jsonschema:"MX preference/priority (1-65535, default 10 for MX records)"`
 }
 
 // DNSRuleResponse defines the authoritative DNS answer returned when a rule matches.
 type DNSRuleResponse struct {
-	Type       string        `json:"type,omitempty" jsonschema:"Shorthand record type (A, AAAA, TXT, CNAME, MX, NXDOMAIN, NODATA) paired with values"`
-	Values     []string      `json:"values,omitempty" jsonschema:"Shorthand record values for type (e.g. multiple IPs for A/AAAA, TXT strings, or '10 mx.example.com' for MX)"`
+	Type       string        `json:"type,omitempty" jsonschema:"Shorthand record type (A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, NODATA) paired with values"`
+	Values     []string      `json:"values,omitempty" jsonschema:"Shorthand record values for type (e.g. multiple IPs for A/AAAA, TXT strings, '10 mx.example.com' for MX, or '0 issue \"letsencrypt.org\"' for CAA)"`
 	Records    []DNSRecord   `json:"records,omitempty" jsonschema:"Explicit list of DNS records to return in the answer section"`
 	Sequence   [][]DNSRecord `json:"sequence,omitempty" jsonschema:"Ordered list of answer sets to cycle through across successive matching queries (requires tier with DNS rebinding enabled)"`
 	TTLSeconds int           `json:"ttl_seconds,omitempty" jsonschema:"DNS record TTL in seconds (1 to 300, default 5)"`
@@ -72,7 +72,7 @@ func ValidateAndNormalizeDNSRule(id string, match DNSRuleMatch, resp DNSRuleResp
 	}
 	if match.Label != "" {
 		for _, seg := range strings.Split(match.Label, ".") {
-			if seg == "_acme-challenge" {
+			if !pol.AllowInboxACMEChallenge && seg == "_acme-challenge" {
 				return NormalizedDNSRule{}, fmt.Errorf("match.label %q uses reserved ACME DNS-01 label _acme-challenge", match.Label)
 			}
 		}
@@ -82,7 +82,7 @@ func ValidateAndNormalizeDNSRule(id string, match DNSRuleMatch, resp DNSRuleResp
 			if seg == "" {
 				return NormalizedDNSRule{}, fmt.Errorf("invalid match.label_suffix %q", match.LabelSuffix)
 			}
-			if seg == "_acme-challenge" {
+			if !pol.AllowInboxACMEChallenge && seg == "_acme-challenge" {
 				return NormalizedDNSRule{}, fmt.Errorf("match.label_suffix %q uses reserved ACME DNS-01 label _acme-challenge", match.LabelSuffix)
 			}
 		}
@@ -92,8 +92,13 @@ func ValidateAndNormalizeDNSRule(id string, match DNSRuleMatch, resp DNSRuleResp
 		switch qt {
 		case "A", "AAAA", "TXT", "CNAME", "MX":
 			match.QType = qt
+		case "CAA":
+			if !pol.AllowInboxCAA {
+				return NormalizedDNSRule{}, fmt.Errorf("CAA DNS rules are disallowed on the %s tier", pol.Name)
+			}
+			match.QType = qt
 		default:
-			return NormalizedDNSRule{}, fmt.Errorf("unsupported match.qtype %q (allowed: A, AAAA, TXT, CNAME, MX)", match.QType)
+			return NormalizedDNSRule{}, fmt.Errorf("unsupported match.qtype %q (allowed: A, AAAA, TXT, CNAME, MX, CAA)", match.QType)
 		}
 	}
 
@@ -348,8 +353,21 @@ func validateDNSStep(rawStep []DNSRecord, pol TierPolicy) ([]DNSRecord, error) {
 			}
 			out = append(out, DNSRecord{Type: "MX", Priority: pref, Value: fqdn})
 
+		case "CAA":
+			if !pol.AllowInboxCAA {
+				return nil, fmt.Errorf("CAA DNS rules are disallowed on the %s tier", pol.Name)
+			}
+			if rec.Priority != 0 {
+				return nil, fmt.Errorf("CAA record must not include priority")
+			}
+			flag, tag, value, err := ParseCAARecordValue(rec.Value)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, DNSRecord{Type: "CAA", Value: fmt.Sprintf("%d %s %q", flag, tag, value)})
+
 		default:
-			return nil, fmt.Errorf("unsupported DNS record type %q (allowed: A, AAAA, TXT, CNAME, MX, NXDOMAIN, NODATA)", rec.Type)
+			return nil, fmt.Errorf("unsupported DNS record type %q (allowed: A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, NODATA)", rec.Type)
 		}
 	}
 
@@ -357,6 +375,56 @@ func validateDNSStep(rawStep []DNSRecord, pol TierPolicy) ([]DNSRecord, error) {
 		return nil, fmt.Errorf("%s record cannot be combined with other records in the same answer step", exclusiveType)
 	}
 	return out, nil
+}
+
+// ParseCAARecordValue parses a CAA record presentation value (`<flag> <tag> "<value>"` or `<flag> <tag> <value>`).
+func ParseCAARecordValue(raw string) (uint8, string, string, error) {
+	entry := strings.TrimSpace(raw)
+	if entry == "" {
+		return 0, "", "", fmt.Errorf("CAA value is required (expected '<flag> <tag> \"<value>\"')")
+	}
+	if strings.ContainsAny(entry, "\x00\r\n") {
+		return 0, "", "", fmt.Errorf("CAA value must not contain NUL, CR, or LF characters")
+	}
+	flagEnd := strings.IndexAny(entry, " \t")
+	if flagEnd < 0 {
+		return 0, "", "", fmt.Errorf("invalid CAA record %q (expected '<flag> <tag> \"<value>\"')", raw)
+	}
+	flagVal, err := strconv.ParseUint(entry[:flagEnd], 10, 8)
+	if err != nil {
+		return 0, "", "", fmt.Errorf("invalid CAA flag in %q (expected 0-255)", raw)
+	}
+	rest := strings.TrimLeft(entry[flagEnd:], " \t")
+	tagEnd := strings.IndexAny(rest, " \t")
+	if tagEnd < 0 {
+		return 0, "", "", fmt.Errorf("invalid CAA record %q (expected '<flag> <tag> \"<value>\"')", raw)
+	}
+	tag := strings.ToLower(rest[:tagEnd])
+	if len(tag) == 0 || len(tag) > 15 {
+		return 0, "", "", fmt.Errorf("invalid CAA tag %q (expected 1-15 alphanumeric characters)", tag)
+	}
+	for i := 0; i < len(tag); i++ {
+		c := tag[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return 0, "", "", fmt.Errorf("invalid CAA tag %q (expected alphanumeric characters)", tag)
+		}
+	}
+	valRaw := strings.TrimSpace(rest[tagEnd:])
+	if valRaw == "" {
+		return 0, "", "", fmt.Errorf("invalid CAA record %q (missing value)", raw)
+	}
+	val := valRaw
+	if len(valRaw) >= 2 && valRaw[0] == '"' && valRaw[len(valRaw)-1] == '"' {
+		unquoted, err := strconv.Unquote(valRaw)
+		if err != nil {
+			return 0, "", "", fmt.Errorf("invalid quoted CAA value in %q: %w", raw, err)
+		}
+		val = unquoted
+	}
+	if len(val) > 255 {
+		return 0, "", "", fmt.Errorf("CAA record value exceeds 255 byte limit")
+	}
+	return uint8(flagVal), tag, val, nil
 }
 
 func stepCanAnswer(step []DNSRecord, qtype string) bool {

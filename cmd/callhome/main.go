@@ -90,7 +90,7 @@ func runCaptureEdge(ctx context.Context, cfg config.Config, st *store.ValkeyStor
 }
 
 func runMCPServer(ctx context.Context, cfg config.Config, st *store.ValkeyStore, pol policy.TierPolicy, logger *slog.Logger) error {
-	svc := api.NewService(st, pol, cfg.DefaultCaptureDomain, logger)
+	svc := api.NewService(st, pol, cfg.DefaultCaptureDomain, logger, api.WithCaptureDomains(cfg.CaptureDomains))
 	bridge := api.NewMCPBridge(svc, logger)
 	defer bridge.Close()
 

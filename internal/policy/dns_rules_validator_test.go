@@ -176,6 +176,14 @@ func TestValidateAndNormalizeDNSRule_PublicTierGuardrails(t *testing.T) {
 		}
 	}
 
+	// CAA records must be rejected on anonymous tier.
+	if _, err := ValidateAndNormalizeDNSRule("drul_caa_anon", DNSRuleMatch{Label: "docs"}, DNSRuleResponse{
+		Type:   "CAA",
+		Values: []string{`0 issue "letsencrypt.org"`},
+	}, pol); err == nil {
+		t.Fatalf("expected CAA rule to be rejected on anonymous tier")
+	}
+
 	// Rebinding primitives must all be rejected on anonymous tier.
 	if _, err := ValidateAndNormalizeDNSRule("drul_seq", DNSRuleMatch{}, DNSRuleResponse{
 		Sequence: [][]DNSRecord{
@@ -241,6 +249,32 @@ func TestValidateAndNormalizeDNSRule_AuthenticatedTierAllowsPrivateAndRebinding(
 	pol.Name = "authenticated"
 	pol.AllowPrivateDNSAnswers = true
 	pol.AllowDNSRebinding = true
+	pol.AllowInboxACMEChallenge = true
+	pol.AllowInboxCAA = true
+
+	// Internal/relaxed tier permits inbox-scoped _acme-challenge labels and CAA records.
+	acmeRule, err := ValidateAndNormalizeDNSRule("drul_acme_ok", DNSRuleMatch{Label: "_acme-challenge.docs"}, DNSRuleResponse{
+		Type:   "TXT",
+		Values: []string{"acme-validation-token"},
+	}, pol)
+	if err != nil || acmeRule.Match.Label != "_acme-challenge.docs" {
+		t.Fatalf("expected inbox _acme-challenge rule to succeed: rule=%+v err=%v", acmeRule, err)
+	}
+	caaRule, err := ValidateAndNormalizeDNSRule("drul_caa_ok", DNSRuleMatch{Label: "docs", QType: "CAA"}, DNSRuleResponse{
+		Type:   "CAA",
+		Values: []string{`0 issue "letsencrypt.org"`, `0 issue ";"`},
+	}, pol)
+	if err != nil || len(caaRule.Steps) != 1 || len(caaRule.Steps[0]) != 2 || caaRule.Steps[0][0].Value != `0 issue "letsencrypt.org"` {
+		t.Fatalf("expected CAA rule to normalize: rule=%+v err=%v", caaRule, err)
+	}
+	for _, badCAA := range []string{"", "999 issue letsencrypt.org", "0 bad-tag letsencrypt.org", "0 issue"} {
+		if _, err := ValidateAndNormalizeDNSRule("drul_caa_bad", DNSRuleMatch{Label: "docs"}, DNSRuleResponse{
+			Type:   "CAA",
+			Values: []string{badCAA},
+		}, pol); err == nil {
+			t.Fatalf("expected malformed CAA value %q to be rejected", badCAA)
+		}
+	}
 
 	rule, err := ValidateAndNormalizeDNSRule("drul_rebind", DNSRuleMatch{Label: "rebind", QType: "A"}, DNSRuleResponse{
 		TTLSeconds: 1,

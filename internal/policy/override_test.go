@@ -50,6 +50,8 @@ func TestApplyOverrideSelfHostedRelaxedPolicyAndRuleValidation(t *testing.T) {
 		"max_dns_ttl_seconds": 600,
 		"allow_private_dns_answers": true,
 		"allow_dns_rebinding": true,
+		"allow_inbox_acme_challenge": true,
+		"allow_inbox_caa": true,
 		"max_response_body_bytes": 65536,
 		"max_response_delay_ms": 15000,
 		"default_wait_timeout_ms": 10000,
@@ -87,7 +89,7 @@ func TestApplyOverrideSelfHostedRelaxedPolicyAndRuleValidation(t *testing.T) {
 		t.Fatalf("expected 0 (unlimited) per-IP quotas, got active=%d hourly=%d mcp=%d",
 			got.MaxActiveInboxesPerIP, got.MaxInboxesPerHourPerIP, got.MaxMCPSessionsPerHourPerIP)
 	}
-	if !got.AllowPrivateDNSAnswers || !got.AllowDNSRebinding {
+	if !got.AllowPrivateDNSAnswers || !got.AllowDNSRebinding || !got.AllowInboxACMEChallenge || !got.AllowInboxCAA {
 		t.Fatalf("expected DNS overrides enabled")
 	}
 	if got.BlockHTMLAndSVG || got.DisallowPrivateRedirects {
