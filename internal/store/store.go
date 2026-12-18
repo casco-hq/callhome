@@ -11,6 +11,7 @@ import (
 var (
 	ErrNotFound      = errors.New("not found")
 	ErrQuotaExceeded = errors.New("quota exceeded")
+	ErrConflict      = errors.New("already exists")
 )
 
 // Subscription delivers real-time InteractionSummary events for an inbox.
@@ -52,7 +53,7 @@ type Store interface {
 	IncrementDNSRuleHit(ctx context.Context, inboxID, ruleID string) (int, error)
 
 	// Interactions & Pub/Sub
-	AppendInteraction(ctx context.Context, inboxID string, summary InteractionSummary, blob InteractionBlob, maxEvents int) (int64, error)
+	AppendInteraction(ctx context.Context, inboxID string, summary InteractionSummary, blob InteractionBlob, maxEvents int, persistentEventTTL time.Duration) (int64, error)
 	ListInteractions(ctx context.Context, inboxID string, afterSeq int64) ([]InteractionSummary, error)
 	GetInteractionBlob(ctx context.Context, inboxID, interactionID string) (InteractionBlob, error)
 	SubscribeInbox(ctx context.Context, inboxID string) (Subscription, error)

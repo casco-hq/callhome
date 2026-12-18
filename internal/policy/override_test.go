@@ -52,6 +52,9 @@ func TestApplyOverrideSelfHostedRelaxedPolicyAndRuleValidation(t *testing.T) {
 		"allow_dns_rebinding": true,
 		"allow_inbox_acme_challenge": true,
 		"allow_inbox_caa": true,
+		"allow_persistent_inboxes": true,
+		"allow_custom_inbox_id": true,
+		"persistent_event_ttl_seconds": 3600,
 		"max_response_body_bytes": 65536,
 		"max_response_delay_ms": 15000,
 		"default_wait_timeout_ms": 10000,
@@ -91,6 +94,10 @@ func TestApplyOverrideSelfHostedRelaxedPolicyAndRuleValidation(t *testing.T) {
 	}
 	if !got.AllowPrivateDNSAnswers || !got.AllowDNSRebinding || !got.AllowInboxACMEChallenge || !got.AllowInboxCAA {
 		t.Fatalf("expected DNS overrides enabled")
+	}
+	if !got.AllowPersistentInboxes || !got.AllowCustomInboxID || got.PersistentEventTTL != time.Hour {
+		t.Fatalf("expected persistent/custom inbox overrides applied: persistent=%v custom=%v ttl=%v",
+			got.AllowPersistentInboxes, got.AllowCustomInboxID, got.PersistentEventTTL)
 	}
 	if got.BlockHTMLAndSVG || got.DisallowPrivateRedirects {
 		t.Fatalf("expected HTML/SVG and private redirect overrides disabled")
@@ -192,6 +199,11 @@ func TestApplyOverrideValidationErrors(t *testing.T) {
 			name:    "header_crlf_injection",
 			raw:     `{"force_security_headers": {"X-Test": "ok\r\nEvil: 1"}}`,
 			wantErr: "force_security_headers",
+		},
+		{
+			name:    "persistent_event_ttl_below_min",
+			raw:     `{"persistent_event_ttl_seconds": 30}`,
+			wantErr: "persistent_event_ttl_seconds",
 		},
 	}
 

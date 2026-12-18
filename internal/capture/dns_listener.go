@@ -40,6 +40,7 @@ type dnsHandler struct {
 	pol        policy.TierPolicy
 	domains    []string
 	caaRecords []config.CAARecord
+	webhook    *WebhookSink
 	logger     *slog.Logger
 	publicHost string
 
@@ -50,13 +51,14 @@ type dnsHandler struct {
 	events chan dnsEvent
 }
 
-func newDNSHandler(st store.Store, enr *enrich.Enricher, pol policy.TierPolicy, domains []string, staticIPs []string, publicHost string, caaRecords []config.CAARecord, logger *slog.Logger) *dnsHandler {
+func newDNSHandler(st store.Store, enr *enrich.Enricher, pol policy.TierPolicy, domains []string, staticIPs []string, publicHost string, caaRecords []config.CAARecord, webhook *WebhookSink, logger *slog.Logger) *dnsHandler {
 	h := &dnsHandler{
 		store:      st,
 		enricher:   enr,
 		pol:        pol,
 		domains:    domains,
 		caaRecords: caaRecords,
+		webhook:    webhook,
 		logger:     logger,
 		publicHost: publicHost,
 		rrl:        NewTokenBucketLimiter(40, 120, 20000),
@@ -589,12 +591,15 @@ func (h *dnsHandler) persistDNSEvent(ctx context.Context, ev dnsEvent) {
 		RawDNSQuery: ev.rawQuery,
 	}
 
-	seq, err := h.store.AppendInteraction(cCtx, ev.inboxID, summary, blob, h.pol.MaxInteractionsPerInbox)
+	seq, err := h.store.AppendInteraction(cCtx, ev.inboxID, summary, blob, h.pol.MaxInteractionsPerInbox, h.pol.PersistentEventTTL)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		h.logger.Warn("failed to persist dns interaction", "inbox_id", ev.inboxID, "err", err)
 		return
 	}
 	if err == nil {
+		summary.Seq = seq
+		blob.Summary = summary
+		h.webhook.Enqueue(meta, summary, blob)
 		h.logger.Info("audit_event",
 			"audit", true,
 			"event_type", "audit.capture_dns",

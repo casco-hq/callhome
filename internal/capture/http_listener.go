@@ -39,18 +39,20 @@ type httpHandler struct {
 	enricher *enrich.Enricher
 	pol      policy.TierPolicy
 	domains  []string
+	webhook  *WebhookSink
 	logger   *slog.Logger
 
 	ipLimiter    *TokenBucketLimiter
 	inboxLimiter *TokenBucketLimiter
 }
 
-func newHTTPHandler(st store.Store, enr *enrich.Enricher, pol policy.TierPolicy, domains []string, logger *slog.Logger) *httpHandler {
+func newHTTPHandler(st store.Store, enr *enrich.Enricher, pol policy.TierPolicy, domains []string, webhook *WebhookSink, logger *slog.Logger) *httpHandler {
 	return &httpHandler{
 		store:        st,
 		enricher:     enr,
 		pol:          pol,
 		domains:      domains,
+		webhook:      webhook,
 		logger:       logger,
 		ipLimiter:    NewTokenBucketLimiter(pol.SourceIPBurstRPS, pol.SourceIPBurstRPS*2, 20000),
 		inboxLimiter: NewTokenBucketLimiter(pol.InboxBurstRPS, pol.InboxBurstRPS*2, 10000),
@@ -207,11 +209,14 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 	}
 
 	saveCtx, saveCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	seq, err := h.store.AppendInteraction(saveCtx, parsed.InboxID, summary, blob, h.pol.MaxInteractionsPerInbox)
+	seq, err := h.store.AppendInteraction(saveCtx, parsed.InboxID, summary, blob, h.pol.MaxInteractionsPerInbox, h.pol.PersistentEventTTL)
 	saveCancel()
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		h.logger.Warn("failed to persist http interaction", "inbox_id", parsed.InboxID, "err", err)
 	} else if err == nil {
+		summary.Seq = seq
+		blob.Summary = summary
+		h.webhook.Enqueue(meta, summary, blob)
 		ja4 := ""
 		if tlsSummary != nil {
 			ja4 = tlsSummary.JA4

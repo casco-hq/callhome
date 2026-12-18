@@ -11,10 +11,14 @@ import (
 type TierPolicy struct {
 	Name string
 
-	DefaultTTL       time.Duration
-	MaxTTL           time.Duration
-	MaxTotalLifetime time.Duration
-	MaxExtensions    int
+	DefaultTTL         time.Duration
+	MaxTTL             time.Duration
+	MaxTotalLifetime   time.Duration
+	MaxExtensions      int
+	PersistentEventTTL time.Duration
+
+	AllowPersistentInboxes bool
+	AllowCustomInboxID     bool
 
 	MaxActiveInboxesPerIP  int
 	MaxInboxesPerHourPerIP int
@@ -65,6 +69,9 @@ func AnonymousPolicy() TierPolicy {
 		MaxTTL:                       2 * time.Hour,
 		MaxTotalLifetime:             4 * time.Hour,
 		MaxExtensions:                2,
+		PersistentEventTTL:           24 * time.Hour,
+		AllowPersistentInboxes:       false,
+		AllowCustomInboxID:           false,
 		MaxActiveInboxesPerIP:        10,
 		MaxInboxesPerHourPerIP:       30,
 		MaxMCPSessionsPerHourPerIP:   120,

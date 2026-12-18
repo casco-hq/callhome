@@ -20,6 +20,7 @@ import (
 var (
 	ErrUnauthorizedOrNotFound = errors.New("inbox not found or unauthorized")
 	ErrInvalidInput           = errors.New("invalid input")
+	ErrForbidden              = errors.New("forbidden")
 )
 
 // AuthContext carries caller session/capability credentials and normalized IP.
@@ -75,6 +76,9 @@ func NewService(st store.Store, pol policy.TierPolicy, defaultCaptureDomain stri
 func (s *Service) Policy() policy.TierPolicy { return s.pol }
 
 type CreateInboxInput struct {
+	InboxID                string `json:"inbox_id,omitempty" jsonschema:"Optional 20-char Crockford base32 inbox ID (requires server policy allow_custom_inbox_id)"`
+	Persistent             bool   `json:"persistent,omitempty" jsonschema:"If true, create a non-expiring inbox (requires server policy allow_persistent_inboxes)"`
+	InitialSeq             int64  `json:"initial_seq,omitempty" jsonschema:"Optional starting sequence number when recreating a custom inbox ID (requires server policy allow_custom_inbox_id)"`
 	TTLSeconds             int    `json:"ttl_seconds,omitempty" jsonschema:"Inbox lifetime in seconds (default 1800, max 7200)"`
 	Label                  string `json:"label,omitempty" jsonschema:"Optional descriptive label for this inbox"`
 	Domain                 string `json:"domain,omitempty" jsonschema:"Optional capture domain for this inbox (must be configured in CALLHOME_CAPTURE_DOMAINS)"`
@@ -98,19 +102,53 @@ type CreateInboxOutput struct {
 	HTTPURL     string                  `json:"http_url"`
 	PathURL     string                  `json:"path_url"`
 	DNSHost     string                  `json:"dns_host"`
-	ExpiresAt   string                  `json:"expires_at"`
+	Persistent  bool                    `json:"persistent,omitempty"`
+	ExpiresAt   string                  `json:"expires_at,omitempty"`
 	Limits      InboxLimits             `json:"limits"`
 }
 
 func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateInboxInput) (CreateInboxOutput, error) {
-	ttl := s.pol.DefaultTTL
-	if in.TTLSeconds > 0 {
-		ttl = time.Duration(in.TTLSeconds) * time.Second
-		if ttl > s.pol.MaxTTL {
-			ttl = s.pol.MaxTTL
+	if in.Persistent {
+		if !s.pol.AllowPersistentInboxes {
+			return CreateInboxOutput{}, fmt.Errorf("%w: persistent inboxes are disabled by server policy", ErrForbidden)
 		}
-		if ttl < 60*time.Second {
-			ttl = 60 * time.Second
+		if in.TTLSeconds > 0 {
+			return CreateInboxOutput{}, fmt.Errorf("%w: ttl_seconds cannot be combined with persistent=true", ErrInvalidInput)
+		}
+	}
+	if in.InitialSeq < 0 {
+		return CreateInboxOutput{}, fmt.Errorf("%w: initial_seq must be >= 0", ErrInvalidInput)
+	}
+
+	customID := strings.ToLower(strings.TrimSpace(in.InboxID))
+	if customID != "" {
+		if !s.pol.AllowCustomInboxID {
+			return CreateInboxOutput{}, fmt.Errorf("%w: custom inbox_id is disabled by server policy", ErrForbidden)
+		}
+		if !protocol.IsValidInboxID(customID) {
+			return CreateInboxOutput{}, fmt.Errorf("%w: inbox_id must be a 20-character lowercase Crockford base32 string", ErrInvalidInput)
+		}
+	}
+	if in.InitialSeq > 0 {
+		if !s.pol.AllowCustomInboxID {
+			return CreateInboxOutput{}, fmt.Errorf("%w: initial_seq requires custom inbox_id policy", ErrForbidden)
+		}
+		if customID == "" {
+			return CreateInboxOutput{}, fmt.Errorf("%w: initial_seq requires inbox_id", ErrInvalidInput)
+		}
+	}
+
+	var ttl time.Duration
+	if !in.Persistent {
+		ttl = s.pol.DefaultTTL
+		if in.TTLSeconds > 0 {
+			ttl = time.Duration(in.TTLSeconds) * time.Second
+			if ttl > s.pol.MaxTTL {
+				ttl = s.pol.MaxTTL
+			}
+			if ttl < 60*time.Second {
+				ttl = 60 * time.Second
+			}
 		}
 	}
 	if len(in.Label) > 64 {
@@ -124,9 +162,13 @@ func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateIn
 		domain = rawDomain
 	}
 
-	inboxID, err := protocol.GenerateInboxID()
-	if err != nil {
-		return CreateInboxOutput{}, err
+	inboxID := customID
+	if inboxID == "" {
+		var err error
+		inboxID, err = protocol.GenerateInboxID()
+		if err != nil {
+			return CreateInboxOutput{}, err
+		}
 	}
 	secret, err := protocol.GenerateSecretToken()
 	if err != nil {
@@ -134,6 +176,12 @@ func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateIn
 	}
 
 	now := time.Now().UTC()
+	var expiresAt time.Time
+	var expiresAtStr string
+	if !in.Persistent {
+		expiresAt = now.Add(ttl)
+		expiresAtStr = expiresAt.Format(time.RFC3339)
+	}
 	meta := store.InboxMeta{
 		ID:                     inboxID,
 		SecretHash:             protocol.HashSecret(secret),
@@ -141,8 +189,10 @@ func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateIn
 		Label:                  strings.TrimSpace(in.Label),
 		Tier:                   s.pol.Name,
 		RedactSensitiveHeaders: in.RedactSensitiveHeaders,
+		Persistent:             in.Persistent,
 		CreatedAt:              now,
-		ExpiresAt:              now.Add(ttl),
+		ExpiresAt:              expiresAt,
+		Seq:                    in.InitialSeq,
 	}
 
 	ipBucket := policy.IPBucket(auth.ClientIP)
@@ -159,6 +209,7 @@ func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateIn
 		"inbox_id", inboxID,
 		"client_ip", auth.ClientIP,
 		"domain", meta.Domain,
+		"persistent", meta.Persistent,
 		"ttl_seconds", int(ttl.Seconds()),
 		"label", meta.Label,
 		"redact_sensitive_headers", meta.RedactSensitiveHeaders,
@@ -173,7 +224,8 @@ func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateIn
 		HTTPURL:     ep.HTTPURL,
 		PathURL:     ep.PathURL,
 		DNSHost:     ep.DNSHost,
-		ExpiresAt:   meta.ExpiresAt.Format(time.RFC3339),
+		Persistent:  meta.Persistent,
+		ExpiresAt:   expiresAtStr,
 		Limits: InboxLimits{
 			MaxInteractions:      s.pol.MaxInteractionsPerInbox,
 			MaxCaptureBodyBytes:  s.pol.MaxCaptureBodyBytes,
@@ -812,6 +864,9 @@ func (s *Service) ExtendInbox(ctx context.Context, auth AuthContext, in ExtendIn
 	if err != nil {
 		return ExtendInboxOutput{}, err
 	}
+	if meta.Persistent {
+		return ExtendInboxOutput{}, fmt.Errorf("%w: persistent inboxes do not expire and cannot be extended", ErrInvalidInput)
+	}
 	ttl := s.pol.DefaultTTL
 	if in.TTLSeconds > 0 {
 		ttl = time.Duration(in.TTLSeconds) * time.Second
@@ -873,7 +928,8 @@ type InboxSummaryOutput struct {
 	InboxID        string                  `json:"inbox_id"`
 	Label          string                  `json:"label,omitempty"`
 	Endpoints      protocol.InboxEndpoints `json:"endpoints"`
-	ExpiresAt      string                  `json:"expires_at"`
+	Persistent     bool                    `json:"persistent,omitempty"`
+	ExpiresAt      string                  `json:"expires_at,omitempty"`
 	TotalSeq       int64                   `json:"total_seq"`
 	StoredEvents   int                     `json:"stored_events"`
 	ProtocolCount  map[string]int          `json:"protocol_counts"`
@@ -902,11 +958,16 @@ func (s *Service) GetInboxSummary(ctx context.Context, auth AuthContext, inboxID
 	for _, ev := range events {
 		counts[ev.Protocol]++
 	}
+	expiresAt := ""
+	if !meta.Persistent && !meta.ExpiresAt.IsZero() {
+		expiresAt = meta.ExpiresAt.Format(time.RFC3339)
+	}
 	return InboxSummaryOutput{
 		InboxID:        meta.ID,
 		Label:          meta.Label,
 		Endpoints:      protocol.FormatInboxEndpoints(meta.Domain, meta.ID),
-		ExpiresAt:      meta.ExpiresAt.Format(time.RFC3339),
+		Persistent:     meta.Persistent,
+		ExpiresAt:      expiresAt,
 		TotalSeq:       meta.Seq,
 		StoredEvents:   len(events),
 		ProtocolCount:  counts,

@@ -34,6 +34,8 @@ type Server struct {
 	enricher *enrich.Enricher
 	pol      policy.TierPolicy
 	logger   *slog.Logger
+	webhook  *WebhookSink
+	sinkStop context.CancelFunc
 
 	httpLn   net.Listener
 	httpsLn  net.Listener
@@ -63,8 +65,16 @@ func (s *Server) DNSAddr() string   { return s.dnsBoundAddr }
 
 // Start binds all listeners and launches background accept loops.
 func (s *Server) Start(ctx context.Context) error {
+	if s.cfg.WebhookURL != "" {
+		sinkCtx, cancel := context.WithCancel(context.Background())
+		s.sinkStop = cancel
+		s.webhook = NewWebhookSink(s.cfg.WebhookURL, s.cfg.WebhookSecret, s.cfg.WebhookFilter, s.cfg.WebhookTimeout, s.logger)
+		s.webhook.Start(sinkCtx)
+		s.logger.Info("outbound webhook sink enabled", "filter", s.cfg.WebhookFilter, "signed", s.cfg.WebhookSecret != "")
+	}
+
 	// 1. Start authoritative DNS FIRST so ACME DNS-01 challenges can be answered immediately.
-	dnsH := newDNSHandler(s.store, s.enricher, s.pol, s.cfg.CaptureDomains, s.cfg.CapturePublicIPs, s.cfg.CapturePublicHost, s.cfg.DNSCAA, s.logger)
+	dnsH := newDNSHandler(s.store, s.enricher, s.pol, s.cfg.CaptureDomains, s.cfg.CapturePublicIPs, s.cfg.CapturePublicHost, s.cfg.DNSCAA, s.webhook, s.logger)
 	dnsH.startWorkers(ctx)
 
 	if s.cfg.DNSAddr != "" && s.cfg.DNSAddr != "off" {
@@ -98,7 +108,7 @@ func (s *Server) Start(ctx context.Context) error {
 		s.logger.Info("dns listener started", "addr", s.dnsBoundAddr, "domains", s.cfg.CaptureDomains)
 	}
 
-	httpH := newHTTPHandler(s.store, s.enricher, s.pol, s.cfg.CaptureDomains, s.logger)
+	httpH := newHTTPHandler(s.store, s.enricher, s.pol, s.cfg.CaptureDomains, s.webhook, s.logger)
 
 	// 2. Plain HTTP listener.
 	if s.cfg.HTTPAddr != "" && s.cfg.HTTPAddr != "off" {
@@ -271,10 +281,20 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
-		return nil
 	case <-ctx.Done():
+		if s.sinkStop != nil {
+			s.sinkStop()
+		}
 		return ctx.Err()
 	}
+	if s.webhook != nil {
+		err := s.webhook.Shutdown(ctx)
+		if s.sinkStop != nil {
+			s.sinkStop()
+		}
+		return err
+	}
+	return nil
 }
 
 func generateSelfSignedWildcard(domains []string) (tls.Certificate, error) {

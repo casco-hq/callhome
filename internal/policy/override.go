@@ -18,10 +18,13 @@ import (
 type PolicyOverride struct {
 	Name *string `json:"name,omitempty"`
 
-	DefaultTTLSeconds       *int `json:"default_ttl_seconds,omitempty"`
-	MaxTTLSeconds           *int `json:"max_ttl_seconds,omitempty"`
-	MaxTotalLifetimeSeconds *int `json:"max_total_lifetime_seconds,omitempty"`
-	MaxExtensions           *int `json:"max_extensions,omitempty"`
+	DefaultTTLSeconds         *int  `json:"default_ttl_seconds,omitempty"`
+	MaxTTLSeconds             *int  `json:"max_ttl_seconds,omitempty"`
+	MaxTotalLifetimeSeconds   *int  `json:"max_total_lifetime_seconds,omitempty"`
+	MaxExtensions             *int  `json:"max_extensions,omitempty"`
+	PersistentEventTTLSeconds *int  `json:"persistent_event_ttl_seconds,omitempty"`
+	AllowPersistentInboxes    *bool `json:"allow_persistent_inboxes,omitempty"`
+	AllowCustomInboxID        *bool `json:"allow_custom_inbox_id,omitempty"`
 
 	MaxActiveInboxesPerIP      *int `json:"max_active_inboxes_per_ip,omitempty"`
 	MaxInboxesPerHourPerIP     *int `json:"max_inboxes_per_hour_per_ip,omitempty"`
@@ -114,6 +117,15 @@ func ApplyOverride(base TierPolicy, ov PolicyOverride) (TierPolicy, error) {
 	}
 	if ov.MaxExtensions != nil {
 		out.MaxExtensions = *ov.MaxExtensions
+	}
+	if ov.PersistentEventTTLSeconds != nil {
+		out.PersistentEventTTL = time.Duration(*ov.PersistentEventTTLSeconds) * time.Second
+	}
+	if ov.AllowPersistentInboxes != nil {
+		out.AllowPersistentInboxes = *ov.AllowPersistentInboxes
+	}
+	if ov.AllowCustomInboxID != nil {
+		out.AllowCustomInboxID = *ov.AllowCustomInboxID
 	}
 	if ov.MaxActiveInboxesPerIP != nil {
 		out.MaxActiveInboxesPerIP = *ov.MaxActiveInboxesPerIP
@@ -255,6 +267,9 @@ func (p TierPolicy) Validate() error {
 	}
 	if p.MaxExtensions < 0 {
 		return fmt.Errorf("max_extensions must be >= 0")
+	}
+	if p.PersistentEventTTL < 60*time.Second {
+		return fmt.Errorf("persistent_event_ttl_seconds must be at least 60")
 	}
 	if p.MaxActiveInboxesPerIP < 0 {
 		return fmt.Errorf("max_active_inboxes_per_ip must be >= 0")
