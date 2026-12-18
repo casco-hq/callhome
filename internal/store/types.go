@@ -14,8 +14,9 @@ type InboxMeta struct {
 	Label                  string    `json:"label,omitempty"`
 	Tier                   string    `json:"tier"`
 	RedactSensitiveHeaders bool      `json:"redact_sensitive_headers"`
+	Persistent             bool      `json:"persistent,omitempty"`
 	CreatedAt              time.Time `json:"created_at"`
-	ExpiresAt              time.Time `json:"expires_at"`
+	ExpiresAt              time.Time `json:"expires_at,omitempty"`
 	ExtensionsUsed         int       `json:"extensions_used"`
 	Seq                    int64     `json:"seq"`
 }

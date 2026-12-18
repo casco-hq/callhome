@@ -29,6 +29,35 @@ var (
 	zstdDecoder, _ = zstd.NewReader(nil)
 )
 
+// createInboxScript atomically creates an inbox hash only if it does not already exist,
+// setting a millisecond TTL for ephemeral inboxes or leaving the key persistent when ttl_ms == 0.
+var createInboxScript = redis.NewScript(`
+local meta_key = KEYS[1]
+if redis.call('EXISTS', meta_key) == 1 then
+  return 0
+end
+
+redis.call('HSET', meta_key,
+  'id', ARGV[1],
+  'secret_hash', ARGV[2],
+  'domain', ARGV[3],
+  'label', ARGV[4],
+  'tier', ARGV[5],
+  'redact_sensitive_headers', ARGV[6],
+  'persistent', ARGV[7],
+  'created_at', ARGV[8],
+  'expires_at', ARGV[9],
+  'extensions_used', '0',
+  'seq', ARGV[10]
+)
+
+local ttl_ms = tonumber(ARGV[11])
+if ttl_ms > 0 then
+  redis.call('PEXPIRE', meta_key, ttl_ms)
+end
+return 1
+`)
+
 // appendInteractionScript atomically verifies inbox existence, increments seq,
 // stamps seq into summary JSON, appends & trims the event list, stores the blob,
 // and publishes to the waiter Pub/Sub channel.
@@ -40,13 +69,22 @@ local wait_channel = ARGV[1]
 local summary_json = ARGV[2]
 local blob_bytes = ARGV[3]
 local max_events = tonumber(ARGV[4])
+local persistent_event_ttl_ms = tonumber(ARGV[5])
 
 if redis.call('EXISTS', meta_key) == 0 then
   return 0
 end
 
 local ttl = redis.call('PTTL', meta_key)
-if ttl <= 0 then
+if ttl == -2 or ttl == 0 then
+  return 0
+end
+
+local event_ttl = ttl
+if ttl == -1 then
+  event_ttl = persistent_event_ttl_ms
+end
+if event_ttl <= 0 then
   return 0
 end
 
@@ -55,8 +93,8 @@ local final_summary = string.gsub(summary_json, '"seq":0', '"seq":' .. tostring(
 
 redis.call('RPUSH', events_key, final_summary)
 redis.call('LTRIM', events_key, -max_events, -1)
-redis.call('PEXPIRE', events_key, ttl)
-redis.call('SET', blob_key, blob_bytes, 'PX', ttl)
+redis.call('PEXPIRE', events_key, event_ttl)
+redis.call('SET', blob_key, blob_bytes, 'PX', event_ttl)
 redis.call('PUBLISH', wait_channel, final_summary)
 return seq
 `)
@@ -223,29 +261,62 @@ func (s *ValkeyStore) CreateInbox(ctx context.Context, meta InboxMeta, ttl time.
 		}
 	}
 
-	// 3. Persist inbox hash with TTL.
-	pipe := s.client.TxPipeline()
-	pipe.HSet(ctx, metaKey(meta.ID), map[string]any{
-		"id":                       meta.ID,
-		"secret_hash":              meta.SecretHash,
-		"domain":                   meta.Domain,
-		"label":                    meta.Label,
-		"tier":                     meta.Tier,
-		"redact_sensitive_headers": strconv.FormatBool(meta.RedactSensitiveHeaders),
-		"created_at":               meta.CreatedAt.UTC().Format(time.RFC3339Nano),
-		"expires_at":               meta.ExpiresAt.UTC().Format(time.RFC3339Nano),
-		"extensions_used":          "0",
-		"seq":                      "0",
-	})
-	pipe.PExpire(ctx, metaKey(meta.ID), ttl)
-	if ipBucket != "" {
-		pipe.SAdd(ctx, rlActiveKey(ipBucket), meta.ID)
-		pipe.Expire(ctx, rlActiveKey(ipBucket), pol.MaxTotalLifetime)
+	// 3. Persist inbox hash atomically (rejecting duplicate active inbox IDs).
+	expiresAtStr := ""
+	var ttlMs int64
+	if !meta.Persistent {
+		expiresAtStr = meta.ExpiresAt.UTC().Format(time.RFC3339Nano)
+		ttlMs = int64(ttl / time.Millisecond)
+		if ttlMs <= 0 {
+			ttlMs = 1
+		}
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
+	created, err := createInboxScript.Run(ctx, s.client,
+		[]string{metaKey(meta.ID)},
+		meta.ID,
+		meta.SecretHash,
+		meta.Domain,
+		meta.Label,
+		meta.Tier,
+		strconv.FormatBool(meta.RedactSensitiveHeaders),
+		strconv.FormatBool(meta.Persistent),
+		meta.CreatedAt.UTC().Format(time.RFC3339Nano),
+		expiresAtStr,
+		strconv.FormatInt(meta.Seq, 10),
+		ttlMs,
+	).Int()
+	if err != nil {
 		return fmt.Errorf("create inbox: %w", err)
 	}
+	if created == 0 {
+		return fmt.Errorf("%w: inbox %q already exists", ErrConflict, meta.ID)
+	}
+	if ipBucket != "" && (!meta.Persistent || pol.MaxActiveInboxesPerIP > 0) {
+		pipe := s.client.TxPipeline()
+		pipe.SAdd(ctx, rlActiveKey(ipBucket), meta.ID)
+		if !meta.Persistent {
+			pipe.Expire(ctx, rlActiveKey(ipBucket), pol.MaxTotalLifetime)
+		}
+		if _, err := pipe.Exec(ctx); err != nil {
+			return fmt.Errorf("track active inbox: %w", err)
+		}
+	}
 	return nil
+}
+
+// inboxMetaTTL checks whether an inbox exists and returns its remaining TTL or persistent=true when it has no expiry.
+func (s *ValkeyStore) inboxMetaTTL(ctx context.Context, inboxID string) (time.Duration, bool, error) {
+	ttl, err := s.client.PTTL(ctx, metaKey(inboxID)).Result()
+	if err != nil {
+		return 0, false, err
+	}
+	if ttl == -1 {
+		return 0, true, nil
+	}
+	if ttl <= 0 {
+		return 0, false, ErrNotFound
+	}
+	return ttl, false, nil
 }
 
 func (s *ValkeyStore) GetInbox(ctx context.Context, inboxID string) (InboxMeta, error) {
@@ -263,6 +334,9 @@ func (s *ValkeyStore) ExtendInbox(ctx context.Context, inboxID string, newTTL ti
 	meta, err := s.GetInbox(ctx, inboxID)
 	if err != nil {
 		return InboxMeta{}, err
+	}
+	if meta.Persistent {
+		return InboxMeta{}, fmt.Errorf("persistent inbox does not expire")
 	}
 	if meta.ExtensionsUsed >= pol.MaxExtensions {
 		return InboxMeta{}, fmt.Errorf("%w: maximum extensions (%d) reached", ErrQuotaExceeded, pol.MaxExtensions)
@@ -322,12 +396,9 @@ func (s *ValkeyStore) DeleteInbox(ctx context.Context, inboxID string) error {
 }
 
 func (s *ValkeyStore) SaveProbe(ctx context.Context, inboxID string, probe ProbeMeta, maxProbes int) error {
-	ttl, err := s.client.PTTL(ctx, metaKey(inboxID)).Result()
+	ttl, persistent, err := s.inboxMetaTTL(ctx, inboxID)
 	if err != nil {
 		return err
-	}
-	if ttl <= 0 {
-		return ErrNotFound
 	}
 	count, err := s.client.HLen(ctx, probesKey(inboxID)).Result()
 	if err != nil {
@@ -346,7 +417,9 @@ func (s *ValkeyStore) SaveProbe(ctx context.Context, inboxID string, probe Probe
 	}
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, probesKey(inboxID), probe.Label, string(raw))
-	pipe.PExpire(ctx, probesKey(inboxID), ttl)
+	if !persistent {
+		pipe.PExpire(ctx, probesKey(inboxID), ttl)
+	}
 	_, err = pipe.Exec(ctx)
 	return err
 }
@@ -370,12 +443,9 @@ func (s *ValkeyStore) GetProbe(ctx context.Context, inboxID, label string) (Prob
 }
 
 func (s *ValkeyStore) SaveRule(ctx context.Context, inboxID string, rule policy.NormalizedRule, maxRules int) error {
-	ttl, err := s.client.PTTL(ctx, metaKey(inboxID)).Result()
+	ttl, persistent, err := s.inboxMetaTTL(ctx, inboxID)
 	if err != nil {
 		return err
-	}
-	if ttl <= 0 {
-		return ErrNotFound
 	}
 	count, err := s.client.HLen(ctx, rulesKey(inboxID)).Result()
 	if err != nil {
@@ -394,7 +464,9 @@ func (s *ValkeyStore) SaveRule(ctx context.Context, inboxID string, rule policy.
 	}
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, rulesKey(inboxID), rule.ID, string(raw))
-	pipe.PExpire(ctx, rulesKey(inboxID), ttl)
+	if !persistent {
+		pipe.PExpire(ctx, rulesKey(inboxID), ttl)
+	}
 	_, err = pipe.Exec(ctx)
 	return err
 }
@@ -427,28 +499,24 @@ func (s *ValkeyStore) DeleteRule(ctx context.Context, inboxID, ruleID string) er
 }
 
 func (s *ValkeyStore) IncrementRuleHit(ctx context.Context, inboxID, ruleID string) (int, error) {
-	ttl, err := s.client.PTTL(ctx, metaKey(inboxID)).Result()
+	ttl, persistent, err := s.inboxMetaTTL(ctx, inboxID)
 	if err != nil {
 		return 0, err
-	}
-	if ttl <= 0 {
-		return 0, ErrNotFound
 	}
 	val, err := s.client.HIncrBy(ctx, ruleHitsKey(inboxID), ruleID, 1).Result()
 	if err != nil {
 		return 0, err
 	}
-	_ = s.client.PExpire(ctx, ruleHitsKey(inboxID), ttl).Err()
+	if !persistent {
+		_ = s.client.PExpire(ctx, ruleHitsKey(inboxID), ttl).Err()
+	}
 	return int(val), nil
 }
 
 func (s *ValkeyStore) SaveDNSRule(ctx context.Context, inboxID string, rule policy.NormalizedDNSRule, maxRules int) error {
-	ttl, err := s.client.PTTL(ctx, metaKey(inboxID)).Result()
+	ttl, persistent, err := s.inboxMetaTTL(ctx, inboxID)
 	if err != nil {
 		return err
-	}
-	if ttl <= 0 {
-		return ErrNotFound
 	}
 	count, err := s.client.HLen(ctx, dnsRulesKey(inboxID)).Result()
 	if err != nil {
@@ -467,7 +535,9 @@ func (s *ValkeyStore) SaveDNSRule(ctx context.Context, inboxID string, rule poli
 	}
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, dnsRulesKey(inboxID), rule.ID, string(raw))
-	pipe.PExpire(ctx, dnsRulesKey(inboxID), ttl)
+	if !persistent {
+		pipe.PExpire(ctx, dnsRulesKey(inboxID), ttl)
+	}
 	pipe.HDel(ctx, dnsRuleHitsKey(inboxID), rule.ID)
 	_, err = pipe.Exec(ctx)
 	return err
@@ -504,22 +574,21 @@ func (s *ValkeyStore) DeleteDNSRule(ctx context.Context, inboxID, ruleID string)
 }
 
 func (s *ValkeyStore) IncrementDNSRuleHit(ctx context.Context, inboxID, ruleID string) (int, error) {
-	ttl, err := s.client.PTTL(ctx, metaKey(inboxID)).Result()
+	ttl, persistent, err := s.inboxMetaTTL(ctx, inboxID)
 	if err != nil {
 		return 0, err
-	}
-	if ttl <= 0 {
-		return 0, ErrNotFound
 	}
 	val, err := s.client.HIncrBy(ctx, dnsRuleHitsKey(inboxID), ruleID, 1).Result()
 	if err != nil {
 		return 0, err
 	}
-	_ = s.client.PExpire(ctx, dnsRuleHitsKey(inboxID), ttl).Err()
+	if !persistent {
+		_ = s.client.PExpire(ctx, dnsRuleHitsKey(inboxID), ttl).Err()
+	}
 	return int(val), nil
 }
 
-func (s *ValkeyStore) AppendInteraction(ctx context.Context, inboxID string, summary InteractionSummary, blob InteractionBlob, maxEvents int) (int64, error) {
+func (s *ValkeyStore) AppendInteraction(ctx context.Context, inboxID string, summary InteractionSummary, blob InteractionBlob, maxEvents int, persistentEventTTL time.Duration) (int64, error) {
 	summary.Seq = 0
 	summaryBytes, err := json.Marshal(summary)
 	if err != nil {
@@ -532,12 +601,17 @@ func (s *ValkeyStore) AppendInteraction(ctx context.Context, inboxID string, sum
 	}
 	compressed := zstdEncoder.EncodeAll(blobRaw, make([]byte, 0, len(blobRaw)/2))
 
+	if persistentEventTTL <= 0 {
+		persistentEventTTL = 24 * time.Hour
+	}
+
 	seq, err := appendInteractionScript.Run(ctx, s.client,
 		[]string{metaKey(inboxID), eventsKey(inboxID), blobKey(inboxID, summary.ID)},
 		waitChannel(inboxID),
 		string(summaryBytes),
 		string(compressed),
 		maxEvents,
+		int64(persistentEventTTL/time.Millisecond),
 	).Int64()
 	if err != nil {
 		return 0, fmt.Errorf("append interaction: %w", err)
@@ -958,9 +1032,15 @@ func parseInboxMeta(vals map[string]string) (InboxMeta, error) {
 	if err != nil {
 		return InboxMeta{}, fmt.Errorf("parse created_at: %w", err)
 	}
-	expiresAt, err := time.Parse(time.RFC3339Nano, vals["expires_at"])
-	if err != nil {
-		return InboxMeta{}, fmt.Errorf("parse expires_at: %w", err)
+	persistent, _ := strconv.ParseBool(vals["persistent"])
+	var expiresAt time.Time
+	if rawExpires := strings.TrimSpace(vals["expires_at"]); rawExpires != "" {
+		expiresAt, err = time.Parse(time.RFC3339Nano, rawExpires)
+		if err != nil {
+			return InboxMeta{}, fmt.Errorf("parse expires_at: %w", err)
+		}
+	} else if !persistent {
+		return InboxMeta{}, fmt.Errorf("parse expires_at: missing expires_at on non-persistent inbox")
 	}
 	ext, _ := strconv.Atoi(vals["extensions_used"])
 	seq, _ := strconv.ParseInt(vals["seq"], 10, 64)
@@ -973,6 +1053,7 @@ func parseInboxMeta(vals map[string]string) (InboxMeta, error) {
 		Label:                  vals["label"],
 		Tier:                   vals["tier"],
 		RedactSensitiveHeaders: redact,
+		Persistent:             persistent,
 		CreatedAt:              createdAt,
 		ExpiresAt:              expiresAt,
 		ExtensionsUsed:         ext,

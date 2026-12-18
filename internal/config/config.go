@@ -2,9 +2,11 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/casco-hq/callhome/internal/audit"
 )
@@ -53,6 +55,11 @@ type Config struct {
 	AllowPrivateDNSAnswersSet bool
 	AllowDNSRebinding         bool
 	AllowDNSRebindingSet      bool
+
+	WebhookURL     string
+	WebhookSecret  string
+	WebhookFilter  string // "all" or "persistent"
+	WebhookTimeout time.Duration
 }
 
 func Load() (Config, error) {
@@ -102,6 +109,24 @@ func Load() (Config, error) {
 	allowPrivateDNS, allowPrivateDNSSet := envBoolWithSet("CALLHOME_ALLOW_PRIVATE_DNS_ANSWERS", false)
 	allowDNSRebinding, allowDNSRebindingSet := envBoolWithSet("CALLHOME_ALLOW_DNS_REBINDING", false)
 
+	webhookURL := strings.TrimSpace(os.Getenv("CALLHOME_WEBHOOK_URL"))
+	if webhookURL != "" {
+		parsedWebhook, err := url.Parse(webhookURL)
+		if err != nil || (parsedWebhook.Scheme != "http" && parsedWebhook.Scheme != "https") || parsedWebhook.Host == "" {
+			return Config{}, fmt.Errorf("invalid CALLHOME_WEBHOOK_URL %q (expected http:// or https:// URL)", webhookURL)
+		}
+	}
+	webhookFilter := strings.ToLower(strings.TrimSpace(envOrDefault("CALLHOME_WEBHOOK_FILTER", "all")))
+	switch webhookFilter {
+	case "all", "persistent":
+	default:
+		return Config{}, fmt.Errorf("invalid CALLHOME_WEBHOOK_FILTER %q (expected all or persistent)", webhookFilter)
+	}
+	webhookTimeoutMs := envInt("CALLHOME_WEBHOOK_TIMEOUT_MS", 5000)
+	if webhookTimeoutMs < 100 || webhookTimeoutMs > 30000 {
+		return Config{}, fmt.Errorf("invalid CALLHOME_WEBHOOK_TIMEOUT_MS %d (must be between 100 and 30000)", webhookTimeoutMs)
+	}
+
 	return Config{
 		ValkeyAddr:                envOrDefault("CALLHOME_VALKEY_ADDR", "127.0.0.1:6379"),
 		ValkeyPassword:            os.Getenv("CALLHOME_VALKEY_PASSWORD"),
@@ -133,6 +158,10 @@ func Load() (Config, error) {
 		AllowPrivateDNSAnswersSet: allowPrivateDNSSet,
 		AllowDNSRebinding:         allowDNSRebinding,
 		AllowDNSRebindingSet:      allowDNSRebindingSet,
+		WebhookURL:                webhookURL,
+		WebhookSecret:             os.Getenv("CALLHOME_WEBHOOK_SECRET"),
+		WebhookFilter:             webhookFilter,
+		WebhookTimeout:            time.Duration(webhookTimeoutMs) * time.Millisecond,
 	}, nil
 }
 

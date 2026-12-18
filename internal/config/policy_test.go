@@ -81,3 +81,35 @@ func TestLoadRejectsBothPolicyFileAndPolicyJSON(t *testing.T) {
 		t.Fatalf("expected error when both CALLHOME_POLICY_FILE and CALLHOME_POLICY_JSON are set")
 	}
 }
+
+func TestLoadWebhookConfigValidation(t *testing.T) {
+	t.Setenv("CALLHOME_WEBHOOK_URL", "https://hooks.example.com/ingest")
+	t.Setenv("CALLHOME_WEBHOOK_SECRET", "s3cr3t")
+	t.Setenv("CALLHOME_WEBHOOK_FILTER", "persistent")
+	t.Setenv("CALLHOME_WEBHOOK_TIMEOUT_MS", "2500")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load valid webhook config: %v", err)
+	}
+	if cfg.WebhookURL != "https://hooks.example.com/ingest" || cfg.WebhookSecret != "s3cr3t" || cfg.WebhookFilter != "persistent" || cfg.WebhookTimeout.Milliseconds() != 2500 {
+		t.Fatalf("unexpected webhook config: %+v", cfg)
+	}
+
+	t.Setenv("CALLHOME_WEBHOOK_URL", "ftp://hooks.example.com/bad")
+	if _, err := Load(); err == nil {
+		t.Fatalf("expected error for non-http webhook URL")
+	}
+
+	t.Setenv("CALLHOME_WEBHOOK_URL", "https://hooks.example.com/ingest")
+	t.Setenv("CALLHOME_WEBHOOK_FILTER", "invalid")
+	if _, err := Load(); err == nil {
+		t.Fatalf("expected error for invalid CALLHOME_WEBHOOK_FILTER")
+	}
+
+	t.Setenv("CALLHOME_WEBHOOK_FILTER", "all")
+	t.Setenv("CALLHOME_WEBHOOK_TIMEOUT_MS", "50")
+	if _, err := Load(); err == nil {
+		t.Fatalf("expected error for out-of-range CALLHOME_WEBHOOK_TIMEOUT_MS")
+	}
+}

@@ -121,6 +121,10 @@ Live streaming is available via `GET /v1/inboxes/{id}/stream` (SSE) and MCP reso
 | `CALLHOME_POLICY_JSON` | `""` | Inline JSON object overriding default tier quotas and response guardrails (mutually exclusive with `CALLHOME_POLICY_FILE`; self-hosted/private deployments only) |
 | `CALLHOME_ALLOW_PRIVATE_DNS_ANSWERS` | `false` | Allow RFC1918/loopback/link-local/IMDS DNS answers (self-hosted/authorized use only) |
 | `CALLHOME_ALLOW_DNS_REBINDING` | `false` | Allow multi-step alternating DNS sequences, `hit_number`, and `max_hits` (self-hosted/authorized use only) |
+| `CALLHOME_WEBHOOK_URL` | `""` | Optional outbound HTTP(S) webhook sink URL receiving `interaction.captured` events asynchronously (disabled when empty) |
+| `CALLHOME_WEBHOOK_SECRET` | `""` | Optional shared secret for signing outbound webhook deliveries (`X-Callhome-Signature: sha256=<hmac>`) |
+| `CALLHOME_WEBHOOK_FILTER` | `all` | Which inboxes emit outbound webhooks: `all` or `persistent` |
+| `CALLHOME_WEBHOOK_TIMEOUT_MS` | `5000` | Per-attempt outbound webhook request timeout in milliseconds (`100`–`30000`) |
 
 ### Custom Policy Overrides (Self-Hosted)
 
@@ -134,6 +138,9 @@ By default, Callhome runs with strict public-tier quotas and response guardrails
   "max_concurrent_waiters_per_ip": 50,
   "allow_private_dns_answers": true,
   "allow_dns_rebinding": true,
+  "allow_persistent_inboxes": true,
+  "allow_custom_inbox_id": true,
+  "persistent_event_ttl_seconds": 86400,
   "disallow_private_redirects": false,
   "block_html_and_svg": false,
   "allowed_response_content_types": [],
