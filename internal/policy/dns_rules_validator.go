@@ -42,7 +42,7 @@ type DNSRecord struct {
 
 // DNSRuleResponse defines the authoritative DNS answer returned when a rule matches.
 type DNSRuleResponse struct {
-	Type       string        `json:"type,omitempty" jsonschema:"Shorthand record type (A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, NODATA) paired with values"`
+	Type       string        `json:"type,omitempty" jsonschema:"Shorthand record type (A, AAAA, TXT, CNAME, MX, CAA, DEFAULT, NXDOMAIN, NODATA) paired with values"`
 	Values     []string      `json:"values,omitempty" jsonschema:"Shorthand record values for type (e.g. multiple IPs for A/AAAA, TXT strings, '10 mx.example.com' for MX, or '0 issue \"letsencrypt.org\"' for CAA)"`
 	Records    []DNSRecord   `json:"records,omitempty" jsonschema:"Explicit list of DNS records to return in the answer section"`
 	Sequence   [][]DNSRecord `json:"sequence,omitempty" jsonschema:"Ordered list of answer sets to cycle through across successive matching queries (requires tier with DNS rebinding enabled)"`

@@ -29,10 +29,12 @@ import (
 )
 
 const (
-	maxRawHeaderBytes       = 32 * 1024
-	maxRawWireBytes         = 64 * 1024
-	bodyPreviewLimit        = 256
-	syntheticChunkSizeBytes = 64 * 1024
+	maxRawHeaderBytes             = 32 * 1024
+	maxRawWireBytes               = 64 * 1024
+	bodyPreviewLimit              = 256
+	syntheticChunkSizeBytes       = 64 * 1024
+	syntheticStreamMaxDuration    = 60 * time.Second
+	maxConcurrentSyntheticStreams = 16
 )
 
 var syntheticFillChunk = bytes.Repeat([]byte{'A'}, syntheticChunkSizeBytes)
@@ -44,19 +46,21 @@ type httpHandler struct {
 	domains  []string
 	logger   *slog.Logger
 
-	ipLimiter    *TokenBucketLimiter
-	inboxLimiter *TokenBucketLimiter
+	ipLimiter          *TokenBucketLimiter
+	inboxLimiter       *TokenBucketLimiter
+	syntheticStreamSem chan struct{}
 }
 
 func newHTTPHandler(st store.Store, enr *enrich.Enricher, pol policy.TierPolicy, domains []string, logger *slog.Logger) *httpHandler {
 	return &httpHandler{
-		store:        st,
-		enricher:     enr,
-		pol:          pol,
-		domains:      domains,
-		logger:       logger,
-		ipLimiter:    NewTokenBucketLimiter(pol.SourceIPBurstRPS, pol.SourceIPBurstRPS*2, 20000),
-		inboxLimiter: NewTokenBucketLimiter(pol.InboxBurstRPS, pol.InboxBurstRPS*2, 10000),
+		store:              st,
+		enricher:           enr,
+		pol:                pol,
+		domains:            domains,
+		logger:             logger,
+		ipLimiter:          NewTokenBucketLimiter(pol.SourceIPBurstRPS, pol.SourceIPBurstRPS*2, 20000),
+		inboxLimiter:       NewTokenBucketLimiter(pol.InboxBurstRPS, pol.InboxBurstRPS*2, 10000),
+		syntheticStreamSem: make(chan struct{}, maxConcurrentSyntheticStreams),
 	}
 }
 
@@ -95,7 +99,7 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 
 	// Read raw HTTP/1.x request preserving exact header casing, ordering, and unnormalized request target.
 	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-	req, err := readRawHTTPRequest(conn, h.pol.MaxCaptureBodyBytes)
+	req, br, err := readRawHTTPRequest(conn, h.pol.MaxCaptureBodyBytes)
 	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		if !errors.Is(err, io.EOF) {
@@ -130,30 +134,42 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 
 	// Evaluate response rules before writing response.
 	// Never execute user response rules on /.well-known/acme-challenge/ so anonymous callers cannot satisfy HTTP-01.
+	wsInfo, isWSUpgrade := detectWebSocketUpgrade(&req)
 	matchedRule, ruleStatus, ruleHeaders, ruleBody, ruleSizeBytes, ruleDelay, ruleEcho := h.evaluateRules(ctx, parsed.InboxID, parsed.Label, req.Method, req.Path, parsed.EffectivePath)
+
+	// Re-enforce synthetic streaming policy at serve time in case capture-edge policy is stricter than stored rules.
+	if ruleSizeBytes > 0 {
+		if h.pol.MaxSyntheticResponseBytes <= 0 {
+			ruleSizeBytes = 0
+		} else if ruleSizeBytes > h.pol.MaxSyntheticResponseBytes {
+			ruleSizeBytes = h.pol.MaxSyntheticResponseBytes
+		}
+	}
 
 	var wsSummary *store.WebSocketSummary
 	wsHandled := false
-	if h.pol.AllowWebSocketCapture && matchedRule == "" && !policy.IsReservedACMEHTTPPath(req.Path) && !policy.IsReservedACMEHTTPPath(parsed.EffectivePath) {
-		if wsInfo, isWS := detectWebSocketUpgrade(&req); isWS {
-			if protoName == "https" {
-				protoName = "wss"
-			} else {
-				protoName = "ws"
-			}
-			wsHandled = true
-			ruleStatus = http.StatusSwitchingProtocols
-			var wsBody []byte
-			var wsTotal int64
-			var wsTruncated bool
-			wsSummary, wsBody, wsTotal, wsTruncated = captureWebSocketFrames(conn, wsInfo, h.pol.MaxCaptureBodyBytes)
-			if len(wsBody) > 0 || wsTotal > 0 {
-				req.Body = wsBody
-				req.TotalBodyBytes = int(wsTotal)
-				req.Truncated = wsTruncated
-				sum := sha256.Sum256(wsBody)
-				req.BodySHA256 = hex.EncodeToString(sum[:])
-			}
+	// Allow explicit error/refusal or synthetic-body HTTP rules (e.g. 4xx/5xx or size_bytes) to override WS upgrade,
+	// while normal catch-all or label 200 lure rules still let valid WebSocket handshakes upgrade cleanly.
+	explicitWSOverride := matchedRule != "" && (ruleStatus >= 400 || ruleSizeBytes > 0)
+	if h.pol.AllowWebSocketCapture && isWSUpgrade && !explicitWSOverride && !policy.IsReservedACMEHTTPPath(req.Path) && !policy.IsReservedACMEHTTPPath(parsed.EffectivePath) {
+		if protoName == "https" {
+			protoName = "wss"
+		} else {
+			protoName = "ws"
+		}
+		wsHandled = true
+		matchedRule = ""
+		ruleStatus = http.StatusSwitchingProtocols
+		var wsBody []byte
+		var wsTotal int64
+		var wsTruncated bool
+		wsSummary, wsBody, wsTotal, wsTruncated = captureWebSocketFrames(conn, br, wsInfo, h.pol.MaxCaptureBodyBytes)
+		if len(wsBody) > 0 || wsTotal > 0 {
+			req.Body = wsBody
+			req.TotalBodyBytes = int(wsTotal)
+			req.Truncated = wsTruncated
+			sum := sha256.Sum256(wsBody)
+			req.BodySHA256 = hex.EncodeToString(sum[:])
 		}
 	}
 
@@ -167,7 +183,11 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 	headers := policy.RedactHeaders(req.Headers, meta.RedactSensitiveHeaders)
 	rawWire := req.RawWire
 	if meta.RedactSensitiveHeaders {
-		rawWire = rebuildRedactedWire(req.RequestLine, headers, req.Body)
+		wireBody := req.Body
+		if wsHandled {
+			wireBody = nil
+		}
+		rawWire = rebuildRedactedWire(req.RequestLine, headers, wireBody)
 	}
 
 	effectivePath := ""
@@ -265,6 +285,7 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 			"status", ruleStatus,
 			"matched_rule", matchedRule,
 			"tls", tlsSummary,
+			"websocket", wsSummary,
 			"ja4", ja4,
 			"body_bytes", req.TotalBodyBytes,
 			"truncated", req.Truncated,
@@ -288,7 +309,20 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 	}
 
 	if ruleSizeBytes > 0 {
-		writeStreamingSyntheticHTTPResponse(ctx, conn, ruleStatus, ruleHeaders, ruleSizeBytes, strings.EqualFold(req.Method, http.MethodHead))
+		select {
+		case h.syntheticStreamSem <- struct{}{}:
+			defer func() { <-h.syntheticStreamSem }()
+		default:
+			writeSimpleResponse(conn, http.StatusServiceUnavailable, h.pol.ForceSecurityHeaders, "synthetic stream capacity reached\n")
+			return
+		}
+		delivered := writeStreamingSyntheticHTTPResponse(ctx, conn, ruleStatus, ruleHeaders, ruleSizeBytes, strings.EqualFold(req.Method, http.MethodHead))
+		h.logger.Info("synthetic_stream_completed",
+			"inbox_id", parsed.InboxID,
+			"interaction_id", intID,
+			"requested_bytes", ruleSizeBytes,
+			"bytes_delivered", delivered,
+		)
 		return
 	}
 
@@ -412,20 +446,20 @@ type rawHTTPRequest struct {
 	RawWire        string
 }
 
-func readRawHTTPRequest(conn net.Conn, maxBodyBytes int) (rawHTTPRequest, error) {
+func readRawHTTPRequest(conn net.Conn, maxBodyBytes int) (rawHTTPRequest, *bufio.Reader, error) {
 	br := bufio.NewReaderSize(conn, 8192)
 	var wireBuf bytes.Buffer
 
 	reqLine, err := readBoundedLine(br, 8192)
 	if err != nil {
-		return rawHTTPRequest{}, err
+		return rawHTTPRequest{}, br, err
 	}
 	wireBuf.WriteString(reqLine)
 	wireBuf.WriteString("\r\n")
 
 	parts := strings.SplitN(reqLine, " ", 3)
 	if len(parts) != 3 {
-		return rawHTTPRequest{}, fmt.Errorf("malformed request line")
+		return rawHTTPRequest{}, br, fmt.Errorf("malformed request line")
 	}
 	method, rawTarget := parts[0], parts[1]
 
@@ -453,11 +487,11 @@ func readRawHTTPRequest(conn net.Conn, maxBodyBytes int) (rawHTTPRequest, error)
 	for {
 		line, err := readBoundedLine(br, 8192)
 		if err != nil {
-			return rawHTTPRequest{}, err
+			return rawHTTPRequest{}, br, err
 		}
 		headerBytes += len(line) + 2
 		if headerBytes > maxRawHeaderBytes {
-			return rawHTTPRequest{}, fmt.Errorf("headers exceed %d bytes", maxRawHeaderBytes)
+			return rawHTTPRequest{}, br, fmt.Errorf("headers exceed %d bytes", maxRawHeaderBytes)
 		}
 		if wireBuf.Len() < maxRawWireBytes {
 			wireBuf.WriteString(line)
@@ -506,12 +540,12 @@ func readRawHTTPRequest(conn net.Conn, maxBodyBytes int) (rawHTTPRequest, error)
 	if isChunked {
 		body, totalBytes, truncated, err = readChunkedBody(br, maxBodyBytes, hasher)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return rawHTTPRequest{}, err
+			return rawHTTPRequest{}, br, err
 		}
 	} else if contentLength > 0 {
 		body, totalBytes, truncated, err = readFixedBody(br, contentLength, maxBodyBytes, hasher)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return rawHTTPRequest{}, err
+			return rawHTTPRequest{}, br, err
 		}
 	}
 
@@ -539,7 +573,7 @@ func readRawHTTPRequest(conn net.Conn, maxBodyBytes int) (rawHTTPRequest, error)
 		Truncated:      truncated,
 		BodySHA256:     hex.EncodeToString(hasher.Sum(nil)),
 		RawWire:        wireBuf.String(),
-	}, nil
+	}, br, nil
 }
 
 func readBoundedLine(br *bufio.Reader, maxLen int) (string, error) {
@@ -702,12 +736,15 @@ func writeHTTPResponse(w io.Writer, status int, headers map[string]string, body 
 }
 
 // writeStreamingSyntheticHTTPResponse streams sizeBytes of synthetic filler without allocating
-// or storing the payload in Valkey, enforcing per-chunk write deadlines so slow clients cannot pin goroutines.
-func writeStreamingSyntheticHTTPResponse(ctx context.Context, conn net.Conn, status int, headers map[string]string, sizeBytes int, headOnly bool) {
+// or storing the payload in Valkey, enforcing both per-chunk and overall stream write deadlines.
+func writeStreamingSyntheticHTTPResponse(ctx context.Context, conn net.Conn, status int, headers map[string]string, sizeBytes int, headOnly bool) int {
 	statusText := http.StatusText(status)
 	if statusText == "" {
 		statusText = "OK"
 	}
+	noBodyStatus := (status >= 100 && status < 200) || status == http.StatusNoContent || status == http.StatusNotModified
+	suppressCL := (status >= 100 && status < 200) || status == http.StatusNoContent
+
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "HTTP/1.1 %d %s\r\n", status, statusText)
 	keys := make([]string, 0, len(headers))
@@ -718,27 +755,41 @@ func writeStreamingSyntheticHTTPResponse(ctx context.Context, conn net.Conn, sta
 	for _, k := range keys {
 		fmt.Fprintf(&buf, "%s: %s\r\n", k, headers[k])
 	}
-	fmt.Fprintf(&buf, "Content-Length: %d\r\n", sizeBytes)
+	if !suppressCL {
+		fmt.Fprintf(&buf, "Content-Length: %d\r\n", sizeBytes)
+	}
 	buf.WriteString("Connection: close\r\n\r\n")
 
-	_ = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-	if _, err := conn.Write(buf.Bytes()); err != nil || headOnly {
-		return
+	overallDeadline := time.Now().Add(syntheticStreamMaxDuration)
+	chunkDeadline := func() time.Time {
+		d := time.Now().Add(15 * time.Second)
+		if d.After(overallDeadline) {
+			return overallDeadline
+		}
+		return d
+	}
+
+	_ = conn.SetWriteDeadline(chunkDeadline())
+	if _, err := conn.Write(buf.Bytes()); err != nil || headOnly || noBodyStatus {
+		return 0
 	}
 
 	remaining := sizeBytes
+	delivered := 0
 	for remaining > 0 {
-		if ctx.Err() != nil {
-			return
+		if ctx.Err() != nil || !time.Now().Before(overallDeadline) {
+			return delivered
 		}
 		chunkLen := min(remaining, len(syntheticFillChunk))
-		_ = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		_ = conn.SetWriteDeadline(chunkDeadline())
 		n, err := conn.Write(syntheticFillChunk[:chunkLen])
 		remaining -= n
+		delivered += n
 		if err != nil {
-			return
+			return delivered
 		}
 	}
+	return delivered
 }
 
 func safePreview(body []byte, limit int) string {

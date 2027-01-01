@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha1"
 	"encoding/base64"
@@ -29,6 +30,24 @@ type wsUpgradeInfo struct {
 	version     string
 }
 
+func headerHasToken(combined, token string) bool {
+	for _, part := range strings.Split(combined, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), token) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmptyToken(raw string) string {
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 func detectWebSocketUpgrade(req *rawHTTPRequest) (wsUpgradeInfo, bool) {
 	if !strings.EqualFold(req.Method, "GET") {
 		return wsUpgradeInfo{}, false
@@ -37,7 +56,11 @@ func detectWebSocketUpgrade(req *rawHTTPRequest) (wsUpgradeInfo, bool) {
 	for _, h := range req.Headers {
 		switch strings.ToLower(h.Name) {
 		case "upgrade":
-			upgrade = strings.TrimSpace(h.Value)
+			if upgrade == "" {
+				upgrade = h.Value
+			} else {
+				upgrade += "," + h.Value
+			}
 		case "connection":
 			if connection == "" {
 				connection = h.Value
@@ -48,9 +71,7 @@ func detectWebSocketUpgrade(req *rawHTTPRequest) (wsUpgradeInfo, bool) {
 			key = strings.TrimSpace(h.Value)
 		case "sec-websocket-protocol":
 			if protocol == "" {
-				// RFC 6455 allows comma-separated subprotocols; echo the first requested token.
-				parts := strings.Split(h.Value, ",")
-				protocol = strings.TrimSpace(parts[0])
+				protocol = firstNonEmptyToken(h.Value)
 			}
 		case "origin":
 			origin = strings.TrimSpace(h.Value)
@@ -58,17 +79,14 @@ func detectWebSocketUpgrade(req *rawHTTPRequest) (wsUpgradeInfo, bool) {
 			version = strings.TrimSpace(h.Value)
 		}
 	}
-	if !strings.EqualFold(upgrade, "websocket") || key == "" {
+	if !headerHasToken(upgrade, "websocket") || !headerHasToken(connection, "upgrade") {
 		return wsUpgradeInfo{}, false
 	}
-	hasUpgradeToken := false
-	for _, tok := range strings.Split(connection, ",") {
-		if strings.EqualFold(strings.TrimSpace(tok), "upgrade") {
-			hasUpgradeToken = true
-			break
-		}
+	if version != "" && version != "13" {
+		return wsUpgradeInfo{}, false
 	}
-	if !hasUpgradeToken {
+	decodedKey, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(decodedKey) != 16 {
 		return wsUpgradeInfo{}, false
 	}
 	return wsUpgradeInfo{
@@ -99,9 +117,9 @@ func writeWebSocketUpgradeResponse(conn net.Conn, info wsUpgradeInfo) error {
 	return err
 }
 
-// captureWebSocketFrames completes a bounded RFC 6455 session, reading masked client
-// data frames up to maxBytes before sending a clean Close frame.
-func captureWebSocketFrames(conn net.Conn, info wsUpgradeInfo, maxBytes int) (*store.WebSocketSummary, []byte, int64, bool) {
+// captureWebSocketFrames completes a bounded RFC 6455 session, reading client data frames
+// from br (preserving any bytes buffered after the HTTP upgrade headers) up to maxBytes.
+func captureWebSocketFrames(conn net.Conn, br *bufio.Reader, info wsUpgradeInfo, maxBytes int) (*store.WebSocketSummary, []byte, int64, bool) {
 	summary := &store.WebSocketSummary{
 		Origin:      info.origin,
 		Subprotocol: info.subprotocol,
@@ -113,12 +131,18 @@ func captureWebSocketFrames(conn net.Conn, info wsUpgradeInfo, maxBytes int) (*s
 	}
 	summary.Upgraded = true
 
+	var reader io.Reader = conn
+	if br != nil {
+		reader = br
+	}
+
 	overallDeadline := time.Now().Add(wsMaxCaptureWindow)
 	var captured bytes.Buffer
 	var totalBytes int64
 	truncated := false
+	hasTextFrames := false
 
-	for {
+	for !truncated {
 		now := time.Now()
 		if !now.Before(overallDeadline) {
 			break
@@ -134,7 +158,7 @@ func captureWebSocketFrames(conn net.Conn, info wsUpgradeInfo, maxBytes int) (*s
 		_ = conn.SetReadDeadline(readDeadline)
 
 		var hdr [2]byte
-		if _, err := io.ReadFull(conn, hdr[:]); err != nil {
+		if _, err := io.ReadFull(reader, hdr[:]); err != nil {
 			break
 		}
 		opcode := hdr[0] & 0x0f
@@ -143,31 +167,34 @@ func captureWebSocketFrames(conn net.Conn, info wsUpgradeInfo, maxBytes int) (*s
 		switch payloadLen {
 		case 126:
 			var ext [2]byte
-			if _, err := io.ReadFull(conn, ext[:]); err != nil {
+			if _, err := io.ReadFull(reader, ext[:]); err != nil {
 				goto done
 			}
 			payloadLen = uint64(binary.BigEndian.Uint16(ext[:]))
 		case 127:
 			var ext [8]byte
-			if _, err := io.ReadFull(conn, ext[:]); err != nil {
+			if _, err := io.ReadFull(reader, ext[:]); err != nil {
 				goto done
 			}
 			payloadLen = binary.BigEndian.Uint64(ext[:])
+			// RFC 6455 §5.2 requires the most significant bit of a 64-bit length to be 0.
+			if (payloadLen >> 63) != 0 {
+				goto done
+			}
 		}
 		if payloadLen > wsMaxSingleFrameLen {
 			truncated = true
-			totalBytes += int64(payloadLen)
 			break
 		}
 		var maskKey [4]byte
 		if masked {
-			if _, err := io.ReadFull(conn, maskKey[:]); err != nil {
+			if _, err := io.ReadFull(reader, maskKey[:]); err != nil {
 				break
 			}
 		}
 		payload := make([]byte, payloadLen)
 		if payloadLen > 0 {
-			if _, err := io.ReadFull(conn, payload); err != nil {
+			if _, err := io.ReadFull(reader, payload); err != nil {
 				break
 			}
 			if masked {
@@ -190,11 +217,16 @@ func captureWebSocketFrames(conn net.Conn, info wsUpgradeInfo, maxBytes int) (*s
 			}
 		case 0x0, 0x1, 0x2: // Continuation, Text, Binary
 			summary.FramesCaptured++
+			// Only separate distinct Text messages with '\n'; never corrupt continuation or binary frames.
+			if opcode == 0x1 {
+				if hasTextFrames && len(payload) > 0 && captured.Len() < maxBytes {
+					captured.WriteByte('\n')
+					totalBytes++
+				}
+				hasTextFrames = true
+			}
 			totalBytes += int64(len(payload))
 			if captured.Len() < maxBytes {
-				if captured.Len() > 0 && len(payload) > 0 {
-					captured.WriteByte('\n')
-				}
 				rem := maxBytes - captured.Len()
 				if len(payload) > rem {
 					captured.Write(payload[:rem])

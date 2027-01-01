@@ -188,7 +188,7 @@ func NewHTTPHandler(svc *Service, st store.Store, bridge *MCPBridge, trustProxy 
 
 	mux.HandleFunc("POST /v1/inboxes/{id}/probes", func(w http.ResponseWriter, r *http.Request) {
 		var in MintProbeInput
-		if err := decodeJSONLimit(w, r, &in, ruleRequestMaxBytes(svc)); err != nil {
+		if err := decodeJSON(w, r, &in); err != nil {
 			writeError(w, fmt.Errorf("%w: %w", ErrInvalidInput, err))
 			return
 		}
@@ -376,7 +376,7 @@ func NewHTTPHandler(svc *Service, st store.Store, bridge *MCPBridge, trustProxy 
 
 	mux.HandleFunc("POST /v1/inboxes/{id}/dns-rules", func(w http.ResponseWriter, r *http.Request) {
 		var in SetDNSRuleInput
-		if err := decodeJSONLimit(w, r, &in, ruleRequestMaxBytes(svc)); err != nil {
+		if err := decodeJSON(w, r, &in); err != nil {
 			writeError(w, fmt.Errorf("%w: %w", ErrInvalidInput, err))
 			return
 		}

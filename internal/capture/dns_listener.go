@@ -342,6 +342,9 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 
 	q := r.Question[0]
 	qTypeStr := dns.TypeToString[q.Qtype]
+	v4s, v6s := h.getIPs()
+	hasV4 := len(v4s) > 0
+	hasV6 := len(v6s) > 0
 	suppressOppositeAddrFamily := false
 
 	for _, rule := range rules {
@@ -358,10 +361,10 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 		// Track whether an active static rule overrides the opposite IP address family (A vs AAAA)
 		// so configuring an AAAA-only rule produces true IPv6-only resolution (NODATA on A).
 		if rule.MaxHits == 0 && rule.Match.HitNumber == 0 {
-			if q.Qtype == dns.TypeA && ruleHasRecordType(rule, "AAAA") && !ruleHasRecordType(rule, "A") {
+			if q.Qtype == dns.TypeA && ruleHasRecordType(rule, "AAAA") && !ruleHasRecordType(rule, "A") && (!ruleHasRecordType(rule, "DEFAULT") || !hasV4) {
 				suppressOppositeAddrFamily = true
 			}
-			if q.Qtype == dns.TypeAAAA && ruleHasRecordType(rule, "A") && !ruleHasRecordType(rule, "AAAA") {
+			if q.Qtype == dns.TypeAAAA && ruleHasRecordType(rule, "A") && !ruleHasRecordType(rule, "AAAA") && (!ruleHasRecordType(rule, "DEFAULT") || !hasV6) {
 				suppressOppositeAddrFamily = true
 			}
 		}
@@ -369,14 +372,15 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 		if rule.Match.QType != "" && !strings.EqualFold(rule.Match.QType, qTypeStr) {
 			continue
 		}
-		if !ruleCanAnswerQType(rule, qTypeStr) {
+		if !ruleCanAnswerQType(rule, qTypeStr, hasV4, hasV6) {
 			continue
 		}
 
 		stepIdx := 0
 		if rule.Match.HitNumber > 0 || rule.MaxHits > 0 || len(rule.Steps) > 1 {
 			hCtx, hCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			hitNum, hitErr := h.store.IncrementDNSRuleHit(hCtx, parsed.InboxID, rule.ID)
+			// Key hit counters per (rule.ID, qtype) so dual-stack A + AAAA clients do not cross-advance rebinding steps.
+			hitNum, hitErr := h.store.IncrementDNSRuleHit(hCtx, parsed.InboxID, rule.ID+":"+qTypeStr)
 			hCancel()
 			if hitErr != nil {
 				continue
@@ -507,13 +511,13 @@ func ruleHasRecordType(rule policy.NormalizedDNSRule, recordType string) bool {
 	return false
 }
 
-func ruleCanAnswerQType(rule policy.NormalizedDNSRule, qtype string) bool {
+func ruleCanAnswerQType(rule policy.NormalizedDNSRule, qtype string, hasV4, hasV6 bool) bool {
 	for _, step := range rule.Steps {
 		for _, rec := range step {
 			if rec.Type == qtype || rec.Type == "CNAME" || rec.Type == "NXDOMAIN" || rec.Type == "NODATA" {
 				return true
 			}
-			if rec.Type == "DEFAULT" && (qtype == "A" || qtype == "AAAA") {
+			if rec.Type == "DEFAULT" && ((qtype == "A" && hasV4) || (qtype == "AAAA" && hasV6)) {
 				return true
 			}
 		}

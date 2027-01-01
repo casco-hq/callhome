@@ -143,7 +143,15 @@ func TestWave4_StreamingSyntheticBodyDNSDefaultAndWebSocketCapture(t *testing.T)
 		t.Fatalf("expected 2 MiB streamed response, got status=%d len=%d cl=%d err=%v", gotLarge.StatusCode, nBytes, gotLarge.ContentLength, err)
 	}
 
-	// 4. DNS DEFAULT + private IP rebinding on single-label <label>--<inbox>.<domain>.
+	// 3b. Reject size_bytes on 204 No Content.
+	badStatusResp := postRule("/v1/inboxes/"+created.InboxID+"/rules", `{"match":{"path_exact":"/nocontent"},"response":{"status":204,"size_bytes":1024}}`)
+	_ = badStatusResp.Body.Close()
+	if badStatusResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for 204 + size_bytes, got %d", badStatusResp.StatusCode)
+	}
+
+	// 4. DNS DEFAULT + private IP rebinding on single-label <label>--<inbox>.<domain>,
+	// verifying interleaved dual-stack AAAA queries do not burn or corrupt A hit progression.
 	dnsResp := postRule("/v1/inboxes/"+created.InboxID+"/dns-rules", `{
 		"match": {"label": "rebind"},
 		"response": {
@@ -159,6 +167,12 @@ func TestWave4_StreamingSyntheticBodyDNSDefaultAndWebSocketCapture(t *testing.T)
 
 	rebindHost := fmt.Sprintf("rebind--%s.%s.", created.InboxID, captureDomain)
 	dnsClient := new(dns.Client)
+	qAAAA := new(dns.Msg)
+	qAAAA.SetQuestion(rebindHost, dns.TypeAAAA)
+	ansAAAA1, _, err := dnsClient.Exchange(qAAAA, capSrv.DNSAddr())
+	if err != nil || len(ansAAAA1.Answer) != 0 {
+		t.Fatalf("expected AAAA NODATA on IPv4-only edge, got err=%v ans=%v", err, ansAAAA1)
+	}
 	q := new(dns.Msg)
 	q.SetQuestion(rebindHost, dns.TypeA)
 	ans1, _, err := dnsClient.Exchange(q, capSrv.DNSAddr())
@@ -169,6 +183,7 @@ func TestWave4_StreamingSyntheticBodyDNSDefaultAndWebSocketCapture(t *testing.T)
 	if a1.A.String() != "127.0.0.1" || a1.Hdr.Ttl != 1 {
 		t.Fatalf("expected hit 1 DEFAULT -> 127.0.0.1 ttl=1, got %s ttl=%d", a1.A.String(), a1.Hdr.Ttl)
 	}
+	_, _, _ = dnsClient.Exchange(qAAAA, capSrv.DNSAddr())
 	ans2, _, err := dnsClient.Exchange(q, capSrv.DNSAddr())
 	if err != nil || len(ans2.Answer) != 1 {
 		t.Fatalf("hit 2 DNS query failed: err=%v ans=%v", err, ans2)
@@ -187,19 +202,39 @@ func TestWave4_StreamingSyntheticBodyDNSDefaultAndWebSocketCapture(t *testing.T)
 	}
 	_ = rebindHTTPRes.Body.Close()
 
-	// 5. WebSocket handshake capture + masked text frame logging.
+	// 5. WebSocket handshake capture + fragmented masked text frame (even with an active HTTP 200 rule on the same label)
+	// + coalesced frame write in the same packet as HTTP upgrade headers (tests bufio.Reader handoff).
+	lureResp := postRule("/v1/inboxes/"+created.InboxID+"/rules", `{"match":{"label":"wsprobe"},"response":{"status":200,"body":"<html>lure</html>"}}`)
+	_ = lureResp.Body.Close()
+
 	wsConn, err := net.DialTimeout("tcp", capSrv.HTTPAddr(), 3*time.Second)
 	if err != nil {
 		t.Fatalf("dial ws: %v", err)
 	}
 	wsKey := "dGhlIHNhbXBsZSBub25jZQ=="
 	wsHost := fmt.Sprintf("wsprobe--%s.%s", created.InboxID, captureDomain)
-	_, err = fmt.Fprintf(wsConn,
-		"GET /ws/exfil HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: graphql-transport-ws\r\nOrigin: https://victim.example\r\n\r\n",
+	mask := [4]byte{0x12, 0x34, 0x56, 0x78}
+	var upgradeAndFrames bytes.Buffer
+	fmt.Fprintf(&upgradeAndFrames,
+		"GET /ws/exfil HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: , graphql-transport-ws\r\nOrigin: https://victim.example\r\n\r\n",
 		wsHost, wsKey,
 	)
-	if err != nil {
-		t.Fatalf("write ws upgrade: %v", err)
+	// Fragment 1 (FIN=0, opcode=0x1 "hello-") + Fragment 2 (FIN=1, opcode=0x0 "ws") + Close frame, pipelined with upgrade.
+	frag1 := []byte("hello-")
+	upgradeAndFrames.Write([]byte{0x01, byte(0x80 | len(frag1))})
+	upgradeAndFrames.Write(mask[:])
+	for i, b := range frag1 {
+		upgradeAndFrames.WriteByte(b ^ mask[i%4])
+	}
+	frag2 := []byte("ws")
+	upgradeAndFrames.Write([]byte{0x80, byte(0x80 | len(frag2))})
+	upgradeAndFrames.Write(mask[:])
+	for i, b := range frag2 {
+		upgradeAndFrames.WriteByte(b ^ mask[i%4])
+	}
+	upgradeAndFrames.Write([]byte{0x88, 0x80, 0x00, 0x00, 0x00, 0x00})
+	if _, err := wsConn.Write(upgradeAndFrames.Bytes()); err != nil {
+		t.Fatalf("write ws upgrade+frames: %v", err)
 	}
 	reader := bufio.NewReader(wsConn)
 	statusLine, err := reader.ReadString('\n')
@@ -224,18 +259,6 @@ func TestWave4_StreamingSyntheticBodyDNSDefaultAndWebSocketCapture(t *testing.T)
 	if !sawAccept {
 		t.Fatalf("missing valid Sec-WebSocket-Accept header")
 	}
-
-	// Send masked client text frame "hello-ws" + Close frame.
-	payload := []byte("hello-ws")
-	mask := [4]byte{0x12, 0x34, 0x56, 0x78}
-	var frame bytes.Buffer
-	frame.Write([]byte{0x81, byte(0x80 | len(payload))})
-	frame.Write(mask[:])
-	for i, b := range payload {
-		frame.WriteByte(b ^ mask[i%4])
-	}
-	frame.Write([]byte{0x88, 0x80, 0x00, 0x00, 0x00, 0x00})
-	_, _ = wsConn.Write(frame.Bytes())
 	_ = wsConn.Close()
 
 	// Verify recorded WebSocket interaction with protocol="ws" and captured frame body.
@@ -255,10 +278,10 @@ func TestWave4_StreamingSyntheticBodyDNSDefaultAndWebSocketCapture(t *testing.T)
 	if wsEntry == nil {
 		t.Fatalf("expected recorded ws interaction for wsprobe")
 	}
-	if wsEntry.WebSocket == nil || !wsEntry.WebSocket.Upgraded || wsEntry.WebSocket.FramesCaptured != 1 {
+	if wsEntry.WebSocket == nil || !wsEntry.WebSocket.Upgraded || wsEntry.WebSocket.FramesCaptured != 2 {
 		t.Fatalf("unexpected WebSocket summary: %+v", wsEntry.WebSocket)
 	}
-	if wsEntry.HTTP == nil || wsEntry.HTTP.BodyPreview != "hello-ws" {
+	if wsEntry.HTTP == nil || wsEntry.HTTP.BodyPreview != "hello-ws" || wsEntry.HTTP.BodyBytes != len("hello-ws") {
 		t.Fatalf("expected captured WS frame payload 'hello-ws', got %+v", wsEntry.HTTP)
 	}
 }

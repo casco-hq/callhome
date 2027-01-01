@@ -112,6 +112,9 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 		return NormalizedRule{}, nil, fmt.Errorf("size_bytes must be >= 0")
 	}
 	if resp.SizeBytes > 0 {
+		if (resp.Status >= 100 && resp.Status < 200) || resp.Status == 204 || resp.Status == 304 {
+			return NormalizedRule{}, nil, fmt.Errorf("size_bytes cannot be used with %d responses", resp.Status)
+		}
 		if pol.MaxSyntheticResponseBytes <= 0 {
 			return NormalizedRule{}, nil, fmt.Errorf("size_bytes synthetic streaming responses are disallowed on the %s tier", pol.Name)
 		}
