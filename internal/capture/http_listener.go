@@ -29,10 +29,13 @@ import (
 )
 
 const (
-	maxRawHeaderBytes = 32 * 1024
-	maxRawWireBytes   = 64 * 1024
-	bodyPreviewLimit  = 256
+	maxRawHeaderBytes       = 32 * 1024
+	maxRawWireBytes         = 64 * 1024
+	bodyPreviewLimit        = 256
+	syntheticChunkSizeBytes = 64 * 1024
 )
+
+var syntheticFillChunk = bytes.Repeat([]byte{'A'}, syntheticChunkSizeBytes)
 
 type httpHandler struct {
 	store    store.Store
@@ -127,7 +130,32 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 
 	// Evaluate response rules before writing response.
 	// Never execute user response rules on /.well-known/acme-challenge/ so anonymous callers cannot satisfy HTTP-01.
-	matchedRule, ruleStatus, ruleHeaders, ruleBody, ruleDelay, ruleEcho := h.evaluateRules(ctx, parsed.InboxID, parsed.Label, req.Method, req.Path, parsed.EffectivePath)
+	matchedRule, ruleStatus, ruleHeaders, ruleBody, ruleSizeBytes, ruleDelay, ruleEcho := h.evaluateRules(ctx, parsed.InboxID, parsed.Label, req.Method, req.Path, parsed.EffectivePath)
+
+	var wsSummary *store.WebSocketSummary
+	wsHandled := false
+	if h.pol.AllowWebSocketCapture && matchedRule == "" && !policy.IsReservedACMEHTTPPath(req.Path) && !policy.IsReservedACMEHTTPPath(parsed.EffectivePath) {
+		if wsInfo, isWS := detectWebSocketUpgrade(&req); isWS {
+			if protoName == "https" {
+				protoName = "wss"
+			} else {
+				protoName = "ws"
+			}
+			wsHandled = true
+			ruleStatus = http.StatusSwitchingProtocols
+			var wsBody []byte
+			var wsTotal int64
+			var wsTruncated bool
+			wsSummary, wsBody, wsTotal, wsTruncated = captureWebSocketFrames(conn, wsInfo, h.pol.MaxCaptureBodyBytes)
+			if len(wsBody) > 0 || wsTotal > 0 {
+				req.Body = wsBody
+				req.TotalBodyBytes = int(wsTotal)
+				req.Truncated = wsTruncated
+				sum := sha256.Sum256(wsBody)
+				req.BodySHA256 = hex.EncodeToString(sum[:])
+			}
+		}
+	}
 
 	// Build interaction summary + blob and persist before returning response for causal consistency.
 	now := time.Now().UTC()
@@ -196,6 +224,7 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 			MatchedRule:   matchedRule,
 		},
 		TLS:        tlsSummary,
+		WebSocket:  wsSummary,
 		NoiseFlags: enrich.ClassifyHTTPNoise(parsed.EffectivePath, req.UserAgent),
 	}
 	blob := store.InteractionBlob{
@@ -246,6 +275,10 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 		)
 	}
 
+	if wsHandled {
+		return
+	}
+
 	if ruleDelay > 0 {
 		select {
 		case <-time.After(time.Duration(ruleDelay) * time.Millisecond):
@@ -254,10 +287,15 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 		}
 	}
 
+	if ruleSizeBytes > 0 {
+		writeStreamingSyntheticHTTPResponse(ctx, conn, ruleStatus, ruleHeaders, ruleSizeBytes, strings.EqualFold(req.Method, http.MethodHead))
+		return
+	}
+
 	writeHTTPResponse(conn, ruleStatus, ruleHeaders, ruleBody)
 }
 
-func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method, rawPath, effectivePath string) (ruleID string, status int, headers map[string]string, body []byte, delayMs int, echo bool) {
+func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method, rawPath, effectivePath string) (ruleID string, status int, headers map[string]string, body []byte, sizeBytes int, delayMs int, echo bool) {
 	status = http.StatusOK
 	headers = make(map[string]string, len(h.pol.ForceSecurityHeaders)+1)
 	headers["Content-Type"] = "text/plain; charset=utf-8"
@@ -266,14 +304,14 @@ func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method,
 	}
 
 	if policy.IsReservedACMEHTTPPath(rawPath) || policy.IsReservedACMEHTTPPath(effectivePath) {
-		return "", http.StatusNotFound, headers, nil, 0, false
+		return "", http.StatusNotFound, headers, nil, 0, 0, false
 	}
 
 	rCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	rules, err := h.store.ListRules(rCtx, inboxID)
 	cancel()
 	if err != nil || len(rules) == 0 {
-		return "", status, headers, nil, 0, false
+		return "", status, headers, nil, 0, 0, false
 	}
 
 	for _, r := range rules {
@@ -299,7 +337,7 @@ func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method,
 		}
 
 		var decoded []byte
-		if !r.Echo {
+		if !r.Echo && r.SizeBytes == 0 {
 			decoded, _ = base64.StdEncoding.DecodeString(r.BodyBase64)
 		}
 		merged := make(map[string]string, len(r.Headers)+len(h.pol.ForceSecurityHeaders))
@@ -315,10 +353,10 @@ func (h *httpHandler) evaluateRules(ctx context.Context, inboxID, label, method,
 			}
 			merged[k] = v
 		}
-		return r.ID, r.Status, merged, decoded, r.DelayMs, r.Echo
+		return r.ID, r.Status, merged, decoded, r.SizeBytes, r.DelayMs, r.Echo
 	}
 
-	return "", status, headers, nil, 0, false
+	return "", status, headers, nil, 0, 0, false
 }
 
 type echoResponsePayload struct {
@@ -661,6 +699,46 @@ func writeHTTPResponse(w io.Writer, status int, headers map[string]string, body 
 	buf.WriteString("Connection: close\r\n\r\n")
 	buf.Write(body)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// writeStreamingSyntheticHTTPResponse streams sizeBytes of synthetic filler without allocating
+// or storing the payload in Valkey, enforcing per-chunk write deadlines so slow clients cannot pin goroutines.
+func writeStreamingSyntheticHTTPResponse(ctx context.Context, conn net.Conn, status int, headers map[string]string, sizeBytes int, headOnly bool) {
+	statusText := http.StatusText(status)
+	if statusText == "" {
+		statusText = "OK"
+	}
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "HTTP/1.1 %d %s\r\n", status, statusText)
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(&buf, "%s: %s\r\n", k, headers[k])
+	}
+	fmt.Fprintf(&buf, "Content-Length: %d\r\n", sizeBytes)
+	buf.WriteString("Connection: close\r\n\r\n")
+
+	_ = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	if _, err := conn.Write(buf.Bytes()); err != nil || headOnly {
+		return
+	}
+
+	remaining := sizeBytes
+	for remaining > 0 {
+		if ctx.Err() != nil {
+			return
+		}
+		chunkLen := min(remaining, len(syntheticFillChunk))
+		_ = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		n, err := conn.Write(syntheticFillChunk[:chunkLen])
+		remaining -= n
+		if err != nil {
+			return
+		}
+	}
 }
 
 func safePreview(body []byte, limit int) string {

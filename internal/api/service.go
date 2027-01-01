@@ -82,12 +82,13 @@ type CreateInboxInput struct {
 }
 
 type InboxLimits struct {
-	MaxInteractions      int `json:"max_interactions"`
-	MaxCaptureBodyBytes  int `json:"max_capture_body_bytes"`
-	MaxResponseBodyBytes int `json:"max_response_body_bytes"`
-	MaxRules             int `json:"max_rules"`
-	MaxDNSRules          int `json:"max_dns_rules"`
-	MaxWaitTimeoutMs     int `json:"max_wait_timeout_ms"`
+	MaxInteractions           int `json:"max_interactions"`
+	MaxCaptureBodyBytes       int `json:"max_capture_body_bytes"`
+	MaxResponseBodyBytes      int `json:"max_response_body_bytes"`
+	MaxSyntheticResponseBytes int `json:"max_synthetic_response_bytes,omitempty"`
+	MaxRules                  int `json:"max_rules"`
+	MaxDNSRules               int `json:"max_dns_rules"`
+	MaxWaitTimeoutMs          int `json:"max_wait_timeout_ms"`
 }
 
 type CreateInboxOutput struct {
@@ -175,12 +176,13 @@ func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateIn
 		DNSHost:     ep.DNSHost,
 		ExpiresAt:   meta.ExpiresAt.Format(time.RFC3339),
 		Limits: InboxLimits{
-			MaxInteractions:      s.pol.MaxInteractionsPerInbox,
-			MaxCaptureBodyBytes:  s.pol.MaxCaptureBodyBytes,
-			MaxResponseBodyBytes: s.pol.MaxResponseBodyBytes,
-			MaxRules:             s.pol.MaxRulesPerInbox,
-			MaxDNSRules:          s.pol.MaxDNSRulesPerInbox,
-			MaxWaitTimeoutMs:     s.pol.MaxWaitTimeoutMs,
+			MaxInteractions:           s.pol.MaxInteractionsPerInbox,
+			MaxCaptureBodyBytes:       s.pol.MaxCaptureBodyBytes,
+			MaxResponseBodyBytes:      s.pol.MaxResponseBodyBytes,
+			MaxSyntheticResponseBytes: s.pol.MaxSyntheticResponseBytes,
+			MaxRules:                  s.pol.MaxRulesPerInbox,
+			MaxDNSRules:               s.pol.MaxDNSRulesPerInbox,
+			MaxWaitTimeoutMs:          s.pol.MaxWaitTimeoutMs,
 		},
 	}, nil
 }

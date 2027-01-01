@@ -33,10 +33,10 @@ type DNSRuleMatch struct {
 	HitNumber   int    `json:"hit_number,omitempty" jsonschema:"Optional 1-based query hit number for this rule (requires tier with DNS rebinding enabled)"`
 }
 
-// DNSRecord defines a single authoritative DNS answer record (or NXDOMAIN/NODATA).
+// DNSRecord defines a single authoritative DNS answer record (or DEFAULT/NXDOMAIN/NODATA).
 type DNSRecord struct {
-	Type     string `json:"type" jsonschema:"DNS record type: A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, or NODATA"`
-	Value    string `json:"value,omitempty" jsonschema:"Record value: IPv4 for A, IPv6 for AAAA, string for TXT, hostname for CNAME/MX, '<flag> <tag> \"<value>\"' for CAA; omit for NXDOMAIN/NODATA"`
+	Type     string `json:"type" jsonschema:"DNS record type: A, AAAA, TXT, CNAME, MX, CAA, DEFAULT, NXDOMAIN, or NODATA"`
+	Value    string `json:"value,omitempty" jsonschema:"Record value: IPv4 for A, IPv6 for AAAA, string for TXT, hostname for CNAME/MX, '<flag> <tag> \"<value>\"' for CAA; omit for DEFAULT/NXDOMAIN/NODATA"`
 	Priority int    `json:"priority,omitempty" jsonschema:"MX preference/priority (1-65535, default 10 for MX records)"`
 }
 
@@ -213,7 +213,7 @@ func extractRawDNSSteps(resp DNSRuleResponse) ([][]DNSRecord, error) {
 	if recType == "" {
 		return nil, fmt.Errorf("response.type is required when response.values is provided")
 	}
-	if recType == "NXDOMAIN" || recType == "NODATA" {
+	if recType == "NXDOMAIN" || recType == "NODATA" || recType == "DEFAULT" {
 		if len(resp.Values) > 0 {
 			return nil, fmt.Errorf("%s response must not include values", recType)
 		}
@@ -272,7 +272,7 @@ func validateDNSStep(rawStep []DNSRecord, pol TierPolicy) ([]DNSRecord, error) {
 	for _, rec := range rawStep {
 		rt := strings.ToUpper(strings.TrimSpace(rec.Type))
 		switch rt {
-		case "NXDOMAIN", "NODATA":
+		case "NXDOMAIN", "NODATA", "DEFAULT":
 			if strings.TrimSpace(rec.Value) != "" {
 				return nil, fmt.Errorf("%s record must not include a value", rt)
 			}
@@ -430,6 +430,9 @@ func ParseCAARecordValue(raw string) (uint8, string, string, error) {
 func stepCanAnswer(step []DNSRecord, qtype string) bool {
 	for _, rec := range step {
 		if rec.Type == qtype || rec.Type == "CNAME" || rec.Type == "NXDOMAIN" || rec.Type == "NODATA" {
+			return true
+		}
+		if rec.Type == "DEFAULT" && (qtype == "A" || qtype == "AAAA") {
 			return true
 		}
 	}

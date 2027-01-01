@@ -34,8 +34,10 @@ type TierPolicy struct {
 	AllowInboxACMEChallenge bool
 	AllowInboxCAA           bool
 
-	MaxResponseBodyBytes int
-	MaxResponseDelayMs   int
+	MaxResponseBodyBytes      int
+	MaxSyntheticResponseBytes int
+	MaxResponseDelayMs        int
+	AllowWebSocketCapture     bool
 
 	DefaultWaitTimeoutMs         int
 	MaxWaitTimeoutMs             int
@@ -80,7 +82,9 @@ func AnonymousPolicy() TierPolicy {
 		AllowInboxACMEChallenge:      false,
 		AllowInboxCAA:                false,
 		MaxResponseBodyBytes:         32 * 1024,
+		MaxSyntheticResponseBytes:    0,
 		MaxResponseDelayMs:           10_000,
+		AllowWebSocketCapture:        false,
 		DefaultWaitTimeoutMs:         15_000,
 		MaxWaitTimeoutMs:             25_000,
 		MaxConcurrentWaitersPerIP:    3,

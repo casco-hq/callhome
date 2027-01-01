@@ -408,6 +408,28 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 		case "NODATA":
 			resp.Ns = append(resp.Ns, buildSOA(zoneFQDN))
 			return rule.ID, true
+		case "DEFAULT":
+			v4s, v6s := h.getIPs()
+			switch q.Qtype {
+			case dns.TypeA:
+				for _, ip := range v4s {
+					resp.Answer = append(resp.Answer, &dns.A{
+						Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ttl},
+						A:   ip,
+					})
+				}
+			case dns.TypeAAAA:
+				for _, ip := range v6s {
+					resp.Answer = append(resp.Answer, &dns.AAAA{
+						Hdr:  dns.RR_Header{Name: q.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: ttl},
+						AAAA: ip,
+					})
+				}
+			}
+			if len(resp.Answer) == 0 {
+				resp.Ns = append(resp.Ns, buildSOA(zoneFQDN))
+			}
+			return rule.ID, true
 		case "CNAME":
 			resp.Answer = append(resp.Answer, &dns.CNAME{
 				Hdr:    dns.RR_Header{Name: q.Name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: ttl},
@@ -489,6 +511,9 @@ func ruleCanAnswerQType(rule policy.NormalizedDNSRule, qtype string) bool {
 	for _, step := range rule.Steps {
 		for _, rec := range step {
 			if rec.Type == qtype || rec.Type == "CNAME" || rec.Type == "NXDOMAIN" || rec.Type == "NODATA" {
+				return true
+			}
+			if rec.Type == "DEFAULT" && (qtype == "A" || qtype == "AAAA") {
 				return true
 			}
 		}
