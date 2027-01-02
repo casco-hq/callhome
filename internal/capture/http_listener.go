@@ -164,10 +164,12 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 		var wsTotal int64
 		var wsTruncated bool
 		wsSummary, wsBody, wsTotal, wsTruncated = captureWebSocketFrames(conn, br, wsInfo, h.pol.MaxCaptureBodyBytes)
+		if wsTruncated {
+			req.Truncated = true
+		}
 		if len(wsBody) > 0 || wsTotal > 0 {
 			req.Body = wsBody
 			req.TotalBodyBytes = int(wsTotal)
-			req.Truncated = wsTruncated
 			sum := sha256.Sum256(wsBody)
 			req.BodySHA256 = hex.EncodeToString(sum[:])
 		}
@@ -255,6 +257,19 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 		RawWire: rawWire,
 	}
 
+	syntheticSlotAcquired := false
+	syntheticSaturated := false
+	if !wsHandled && ruleSizeBytes > 0 {
+		select {
+		case h.syntheticStreamSem <- struct{}{}:
+			syntheticSlotAcquired = true
+			defer func() { <-h.syntheticStreamSem }()
+		default:
+			syntheticSaturated = true
+			ruleStatus = http.StatusServiceUnavailable
+		}
+	}
+
 	saveCtx, saveCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	seq, err := h.store.AppendInteraction(saveCtx, parsed.InboxID, summary, blob, h.pol.MaxInteractionsPerInbox)
 	saveCancel()
@@ -264,6 +279,12 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 		ja4 := ""
 		if tlsSummary != nil {
 			ja4 = tlsSummary.JA4
+		}
+		wsUpgraded := false
+		wsFrames := 0
+		if wsSummary != nil {
+			wsUpgraded = wsSummary.Upgraded
+			wsFrames = wsSummary.FramesCaptured
 		}
 		h.logger.Info("audit_event",
 			"audit", true,
@@ -285,6 +306,8 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 			"status", ruleStatus,
 			"matched_rule", matchedRule,
 			"tls", tlsSummary,
+			"websocket_upgraded", wsUpgraded,
+			"websocket_frames", wsFrames,
 			"websocket", wsSummary,
 			"ja4", ja4,
 			"body_bytes", req.TotalBodyBytes,
@@ -309,11 +332,12 @@ func (h *httpHandler) serveConn(ctx context.Context, rawConn net.Conn, tlsCfg *t
 	}
 
 	if ruleSizeBytes > 0 {
-		select {
-		case h.syntheticStreamSem <- struct{}{}:
-			defer func() { <-h.syntheticStreamSem }()
-		default:
-			writeSimpleResponse(conn, http.StatusServiceUnavailable, h.pol.ForceSecurityHeaders, "synthetic stream capacity reached\n")
+		if syntheticSaturated || !syntheticSlotAcquired {
+			body := "synthetic stream capacity reached\n"
+			if strings.EqualFold(req.Method, http.MethodHead) {
+				body = ""
+			}
+			writeSimpleResponse(conn, http.StatusServiceUnavailable, h.pol.ForceSecurityHeaders, body)
 			return
 		}
 		delivered := writeStreamingSyntheticHTTPResponse(ctx, conn, ruleStatus, ruleHeaders, ruleSizeBytes, strings.EqualFold(req.Method, http.MethodHead))
@@ -742,7 +766,7 @@ func writeStreamingSyntheticHTTPResponse(ctx context.Context, conn net.Conn, sta
 	if statusText == "" {
 		statusText = "OK"
 	}
-	noBodyStatus := (status >= 100 && status < 200) || status == http.StatusNoContent || status == http.StatusNotModified
+	noBodyStatus := policy.StatusForbidsResponseBody(status)
 	suppressCL := (status >= 100 && status < 200) || status == http.StatusNoContent
 
 	var buf bytes.Buffer

@@ -74,6 +74,11 @@ var (
 	benchmarkPrefix = netip.MustParsePrefix("198.18.0.0/15")
 )
 
+// StatusForbidsResponseBody reports whether RFC 9110 forbids a message body for status.
+func StatusForbidsResponseBody(status int) bool {
+	return (status >= 100 && status < 200) || status == 204 || status == 205 || status == 304
+}
+
 // ValidateAndNormalizeRule validates a mock response rule against the active TierPolicy.
 func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol TierPolicy) (NormalizedRule, []string, error) {
 	if resp.Status < 100 || resp.Status > 599 || resp.Status == 101 {
@@ -112,7 +117,7 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 		return NormalizedRule{}, nil, fmt.Errorf("size_bytes must be >= 0")
 	}
 	if resp.SizeBytes > 0 {
-		if (resp.Status >= 100 && resp.Status < 200) || resp.Status == 204 || resp.Status == 304 {
+		if StatusForbidsResponseBody(resp.Status) {
 			return NormalizedRule{}, nil, fmt.Errorf("size_bytes cannot be used with %d responses", resp.Status)
 		}
 		if pol.MaxSyntheticResponseBytes <= 0 {

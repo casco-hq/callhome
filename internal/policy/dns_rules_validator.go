@@ -367,7 +367,7 @@ func validateDNSStep(rawStep []DNSRecord, pol TierPolicy) ([]DNSRecord, error) {
 			out = append(out, DNSRecord{Type: "CAA", Value: fmt.Sprintf("%d %s %q", flag, tag, value)})
 
 		default:
-			return nil, fmt.Errorf("unsupported DNS record type %q (allowed: A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, NODATA)", rec.Type)
+			return nil, fmt.Errorf("unsupported DNS record type %q (allowed: A, AAAA, TXT, CNAME, MX, CAA, DEFAULT, NXDOMAIN, NODATA)", rec.Type)
 		}
 	}
 

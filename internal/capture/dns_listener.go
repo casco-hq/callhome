@@ -379,8 +379,13 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 		stepIdx := 0
 		if rule.Match.HitNumber > 0 || rule.MaxHits > 0 || len(rule.Steps) > 1 {
 			hCtx, hCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			// Key hit counters per (rule.ID, qtype) so dual-stack A + AAAA clients do not cross-advance rebinding steps.
-			hitNum, hitErr := h.store.IncrementDNSRuleHit(hCtx, parsed.InboxID, rule.ID+":"+qTypeStr)
+			counterFamily := ""
+			// Key hit counters per address family only for dual-stack DEFAULT/A+AAAA rules so
+			// rule-wide contracts (e.g. CNAME max_hits: 1) remain unchanged while dual-stack rebinding stays isolated.
+			if (q.Qtype == dns.TypeA || q.Qtype == dns.TypeAAAA) && ruleUsesPerFamilyCounter(rule) {
+				counterFamily = qTypeStr
+			}
+			hitNum, hitErr := h.store.IncrementDNSRuleHit(hCtx, parsed.InboxID, store.DNSRuleHitKey(rule.ID, counterFamily))
 			hCancel()
 			if hitErr != nil {
 				continue
@@ -413,7 +418,6 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 			resp.Ns = append(resp.Ns, buildSOA(zoneFQDN))
 			return rule.ID, true
 		case "DEFAULT":
-			v4s, v6s := h.getIPs()
 			switch q.Qtype {
 			case dns.TypeA:
 				for _, ip := range v4s {
@@ -498,6 +502,13 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 		return "", true
 	}
 	return "", false
+}
+
+func ruleUsesPerFamilyCounter(rule policy.NormalizedDNSRule) bool {
+	if rule.Match.QType != "" {
+		return false
+	}
+	return ruleHasRecordType(rule, "DEFAULT") || (ruleHasRecordType(rule, "A") && ruleHasRecordType(rule, "AAAA"))
 }
 
 func ruleHasRecordType(rule policy.NormalizedDNSRule, recordType string) bool {

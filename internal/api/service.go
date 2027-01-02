@@ -665,7 +665,7 @@ type SetDNSRuleInput struct {
 	SecretToken string                 `json:"secret_token,omitempty" jsonschema:"Inbox capability secret (optional within same MCP session)"`
 	RuleID      string                 `json:"rule_id,omitempty" jsonschema:"Optional existing DNS rule ID to overwrite"`
 	Match       policy.DNSRuleMatch    `json:"match,omitempty" jsonschema:"Criteria to match inbound DNS queries (label, qtype, optional hit_number)"`
-	Response    policy.DNSRuleResponse `json:"response" jsonschema:"Custom authoritative DNS response (A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, or NODATA)"`
+	Response    policy.DNSRuleResponse `json:"response" jsonschema:"Custom authoritative DNS response (A, AAAA, TXT, CNAME, MX, CAA, DEFAULT, NXDOMAIN, or NODATA)"`
 }
 
 type SetDNSRuleOutput struct {

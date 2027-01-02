@@ -32,6 +32,7 @@ var payloadKeys = map[string]struct{}{
 	"note":          {},
 	"response":      {},
 	"steps":         {},
+	"websocket":     {},
 }
 
 // ParseMode validates CALLHOME_AUDIT_LOG_MODE (defaults to ModeMetadata when empty).
