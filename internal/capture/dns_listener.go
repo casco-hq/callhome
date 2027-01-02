@@ -342,6 +342,9 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 
 	q := r.Question[0]
 	qTypeStr := dns.TypeToString[q.Qtype]
+	v4s, v6s := h.getIPs()
+	hasV4 := len(v4s) > 0
+	hasV6 := len(v6s) > 0
 	suppressOppositeAddrFamily := false
 
 	for _, rule := range rules {
@@ -358,10 +361,10 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 		// Track whether an active static rule overrides the opposite IP address family (A vs AAAA)
 		// so configuring an AAAA-only rule produces true IPv6-only resolution (NODATA on A).
 		if rule.MaxHits == 0 && rule.Match.HitNumber == 0 {
-			if q.Qtype == dns.TypeA && ruleHasRecordType(rule, "AAAA") && !ruleHasRecordType(rule, "A") {
+			if q.Qtype == dns.TypeA && ruleHasRecordType(rule, "AAAA") && !ruleHasRecordType(rule, "A") && (!ruleHasRecordType(rule, "DEFAULT") || !hasV4) {
 				suppressOppositeAddrFamily = true
 			}
-			if q.Qtype == dns.TypeAAAA && ruleHasRecordType(rule, "A") && !ruleHasRecordType(rule, "AAAA") {
+			if q.Qtype == dns.TypeAAAA && ruleHasRecordType(rule, "A") && !ruleHasRecordType(rule, "AAAA") && (!ruleHasRecordType(rule, "DEFAULT") || !hasV6) {
 				suppressOppositeAddrFamily = true
 			}
 		}
@@ -369,14 +372,20 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 		if rule.Match.QType != "" && !strings.EqualFold(rule.Match.QType, qTypeStr) {
 			continue
 		}
-		if !ruleCanAnswerQType(rule, qTypeStr) {
+		if !ruleCanAnswerQType(rule, qTypeStr, hasV4, hasV6) {
 			continue
 		}
 
 		stepIdx := 0
 		if rule.Match.HitNumber > 0 || rule.MaxHits > 0 || len(rule.Steps) > 1 {
 			hCtx, hCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			hitNum, hitErr := h.store.IncrementDNSRuleHit(hCtx, parsed.InboxID, rule.ID)
+			counterFamily := ""
+			// Key hit counters per address family only for dual-stack DEFAULT/A+AAAA rules so
+			// rule-wide contracts (e.g. CNAME max_hits: 1) remain unchanged while dual-stack rebinding stays isolated.
+			if (q.Qtype == dns.TypeA || q.Qtype == dns.TypeAAAA) && ruleUsesPerFamilyCounter(rule) {
+				counterFamily = qTypeStr
+			}
+			hitNum, hitErr := h.store.IncrementDNSRuleHit(hCtx, parsed.InboxID, store.DNSRuleHitKey(rule.ID, counterFamily))
 			hCancel()
 			if hitErr != nil {
 				continue
@@ -407,6 +416,27 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 			return rule.ID, true
 		case "NODATA":
 			resp.Ns = append(resp.Ns, buildSOA(zoneFQDN))
+			return rule.ID, true
+		case "DEFAULT":
+			switch q.Qtype {
+			case dns.TypeA:
+				for _, ip := range v4s {
+					resp.Answer = append(resp.Answer, &dns.A{
+						Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ttl},
+						A:   ip,
+					})
+				}
+			case dns.TypeAAAA:
+				for _, ip := range v6s {
+					resp.Answer = append(resp.Answer, &dns.AAAA{
+						Hdr:  dns.RR_Header{Name: q.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: ttl},
+						AAAA: ip,
+					})
+				}
+			}
+			if len(resp.Answer) == 0 {
+				resp.Ns = append(resp.Ns, buildSOA(zoneFQDN))
+			}
 			return rule.ID, true
 		case "CNAME":
 			resp.Answer = append(resp.Answer, &dns.CNAME{
@@ -474,6 +504,13 @@ func (h *dnsHandler) applyDNSRules(r, resp *dns.Msg, parsed protocol.ParsedDNSAd
 	return "", false
 }
 
+func ruleUsesPerFamilyCounter(rule policy.NormalizedDNSRule) bool {
+	if rule.Match.QType != "" {
+		return false
+	}
+	return ruleHasRecordType(rule, "DEFAULT") || (ruleHasRecordType(rule, "A") && ruleHasRecordType(rule, "AAAA"))
+}
+
 func ruleHasRecordType(rule policy.NormalizedDNSRule, recordType string) bool {
 	for _, step := range rule.Steps {
 		for _, rec := range step {
@@ -485,10 +522,13 @@ func ruleHasRecordType(rule policy.NormalizedDNSRule, recordType string) bool {
 	return false
 }
 
-func ruleCanAnswerQType(rule policy.NormalizedDNSRule, qtype string) bool {
+func ruleCanAnswerQType(rule policy.NormalizedDNSRule, qtype string, hasV4, hasV6 bool) bool {
 	for _, step := range rule.Steps {
 		for _, rec := range step {
 			if rec.Type == qtype || rec.Type == "CNAME" || rec.Type == "NXDOMAIN" || rec.Type == "NODATA" {
+				return true
+			}
+			if rec.Type == "DEFAULT" && ((qtype == "A" && hasV4) || (qtype == "AAAA" && hasV6)) {
 				return true
 			}
 		}

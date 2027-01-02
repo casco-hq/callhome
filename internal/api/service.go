@@ -82,12 +82,13 @@ type CreateInboxInput struct {
 }
 
 type InboxLimits struct {
-	MaxInteractions      int `json:"max_interactions"`
-	MaxCaptureBodyBytes  int `json:"max_capture_body_bytes"`
-	MaxResponseBodyBytes int `json:"max_response_body_bytes"`
-	MaxRules             int `json:"max_rules"`
-	MaxDNSRules          int `json:"max_dns_rules"`
-	MaxWaitTimeoutMs     int `json:"max_wait_timeout_ms"`
+	MaxInteractions           int `json:"max_interactions"`
+	MaxCaptureBodyBytes       int `json:"max_capture_body_bytes"`
+	MaxResponseBodyBytes      int `json:"max_response_body_bytes"`
+	MaxSyntheticResponseBytes int `json:"max_synthetic_response_bytes,omitempty"`
+	MaxRules                  int `json:"max_rules"`
+	MaxDNSRules               int `json:"max_dns_rules"`
+	MaxWaitTimeoutMs          int `json:"max_wait_timeout_ms"`
 }
 
 type CreateInboxOutput struct {
@@ -175,12 +176,13 @@ func (s *Service) CreateInbox(ctx context.Context, auth AuthContext, in CreateIn
 		DNSHost:     ep.DNSHost,
 		ExpiresAt:   meta.ExpiresAt.Format(time.RFC3339),
 		Limits: InboxLimits{
-			MaxInteractions:      s.pol.MaxInteractionsPerInbox,
-			MaxCaptureBodyBytes:  s.pol.MaxCaptureBodyBytes,
-			MaxResponseBodyBytes: s.pol.MaxResponseBodyBytes,
-			MaxRules:             s.pol.MaxRulesPerInbox,
-			MaxDNSRules:          s.pol.MaxDNSRulesPerInbox,
-			MaxWaitTimeoutMs:     s.pol.MaxWaitTimeoutMs,
+			MaxInteractions:           s.pol.MaxInteractionsPerInbox,
+			MaxCaptureBodyBytes:       s.pol.MaxCaptureBodyBytes,
+			MaxResponseBodyBytes:      s.pol.MaxResponseBodyBytes,
+			MaxSyntheticResponseBytes: s.pol.MaxSyntheticResponseBytes,
+			MaxRules:                  s.pol.MaxRulesPerInbox,
+			MaxDNSRules:               s.pol.MaxDNSRulesPerInbox,
+			MaxWaitTimeoutMs:          s.pol.MaxWaitTimeoutMs,
 		},
 	}, nil
 }
@@ -663,7 +665,7 @@ type SetDNSRuleInput struct {
 	SecretToken string                 `json:"secret_token,omitempty" jsonschema:"Inbox capability secret (optional within same MCP session)"`
 	RuleID      string                 `json:"rule_id,omitempty" jsonschema:"Optional existing DNS rule ID to overwrite"`
 	Match       policy.DNSRuleMatch    `json:"match,omitempty" jsonschema:"Criteria to match inbound DNS queries (label, qtype, optional hit_number)"`
-	Response    policy.DNSRuleResponse `json:"response" jsonschema:"Custom authoritative DNS response (A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, or NODATA)"`
+	Response    policy.DNSRuleResponse `json:"response" jsonschema:"Custom authoritative DNS response (A, AAAA, TXT, CNAME, MX, CAA, DEFAULT, NXDOMAIN, or NODATA)"`
 }
 
 type SetDNSRuleOutput struct {

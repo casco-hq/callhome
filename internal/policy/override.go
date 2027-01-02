@@ -40,8 +40,10 @@ type PolicyOverride struct {
 	AllowInboxACMEChallenge *bool `json:"allow_inbox_acme_challenge,omitempty"`
 	AllowInboxCAA           *bool `json:"allow_inbox_caa,omitempty"`
 
-	MaxResponseBodyBytes *int `json:"max_response_body_bytes,omitempty"`
-	MaxResponseDelayMs   *int `json:"max_response_delay_ms,omitempty"`
+	MaxResponseBodyBytes      *int  `json:"max_response_body_bytes,omitempty"`
+	MaxSyntheticResponseBytes *int  `json:"max_synthetic_response_bytes,omitempty"`
+	MaxResponseDelayMs        *int  `json:"max_response_delay_ms,omitempty"`
+	AllowWebSocketCapture     *bool `json:"allow_websocket_capture,omitempty"`
 
 	DefaultWaitTimeoutMs         *int `json:"default_wait_timeout_ms,omitempty"`
 	MaxWaitTimeoutMs             *int `json:"max_wait_timeout_ms,omitempty"`
@@ -160,8 +162,14 @@ func ApplyOverride(base TierPolicy, ov PolicyOverride) (TierPolicy, error) {
 	if ov.MaxResponseBodyBytes != nil {
 		out.MaxResponseBodyBytes = *ov.MaxResponseBodyBytes
 	}
+	if ov.MaxSyntheticResponseBytes != nil {
+		out.MaxSyntheticResponseBytes = *ov.MaxSyntheticResponseBytes
+	}
 	if ov.MaxResponseDelayMs != nil {
 		out.MaxResponseDelayMs = *ov.MaxResponseDelayMs
+	}
+	if ov.AllowWebSocketCapture != nil {
+		out.AllowWebSocketCapture = *ov.AllowWebSocketCapture
 	}
 	if ov.DefaultWaitTimeoutMs != nil {
 		out.DefaultWaitTimeoutMs = *ov.DefaultWaitTimeoutMs
@@ -288,6 +296,9 @@ func (p TierPolicy) Validate() error {
 	}
 	if p.MaxResponseBodyBytes < 0 {
 		return fmt.Errorf("max_response_body_bytes must be >= 0")
+	}
+	if p.MaxSyntheticResponseBytes < 0 {
+		return fmt.Errorf("max_synthetic_response_bytes must be >= 0")
 	}
 	if p.MaxResponseDelayMs < 0 {
 		return fmt.Errorf("max_response_delay_ms must be >= 0")

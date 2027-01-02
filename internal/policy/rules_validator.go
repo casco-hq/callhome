@@ -24,9 +24,10 @@ type RuleMatch struct {
 type RuleResponse struct {
 	Status     int               `json:"status" jsonschema:"HTTP status code (100-599, excluding 101)"`
 	Headers    map[string]string `json:"headers,omitempty" jsonschema:"Optional HTTP response headers"`
-	Body       string            `json:"body,omitempty" jsonschema:"Optional UTF-8 response body (mutually exclusive with body_base64 and echo)"`
-	BodyBase64 string            `json:"body_base64,omitempty" jsonschema:"Optional base64-encoded binary response body (mutually exclusive with body and echo)"`
+	Body       string            `json:"body,omitempty" jsonschema:"Optional UTF-8 response body (mutually exclusive with body_base64, echo, and size_bytes)"`
+	BodyBase64 string            `json:"body_base64,omitempty" jsonschema:"Optional base64-encoded binary response body (mutually exclusive with body, echo, and size_bytes)"`
 	Echo       bool              `json:"echo,omitempty" jsonschema:"When true, return incoming request metadata (method, host, path, query, headers, source_ip, tls) as JSON"`
+	SizeBytes  int               `json:"size_bytes,omitempty" jsonschema:"Optional streamed synthetic response body size in bytes (mutually exclusive with body, body_base64, and echo)"`
 	DelayMs    int               `json:"delay_ms,omitempty" jsonschema:"Optional artificial delay in milliseconds"`
 }
 
@@ -38,6 +39,7 @@ type NormalizedRule struct {
 	Headers     map[string]string `json:"headers"`
 	BodyBase64  string            `json:"body_base64"`
 	Echo        bool              `json:"echo,omitempty"`
+	SizeBytes   int               `json:"size_bytes,omitempty"`
 	ContentType string            `json:"content_type"`
 	DelayMs     int               `json:"delay_ms"`
 }
@@ -71,6 +73,11 @@ var (
 	awsIPv6IMDS     = netip.MustParseAddr("fd00:ec2::254")
 	benchmarkPrefix = netip.MustParsePrefix("198.18.0.0/15")
 )
+
+// StatusForbidsResponseBody reports whether RFC 9110 forbids a message body for status.
+func StatusForbidsResponseBody(status int) bool {
+	return (status >= 100 && status < 200) || status == 204 || status == 205 || status == 304
+}
 
 // ValidateAndNormalizeRule validates a mock response rule against the active TierPolicy.
 func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol TierPolicy) (NormalizedRule, []string, error) {
@@ -106,6 +113,23 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 		}
 	}
 
+	if resp.SizeBytes < 0 {
+		return NormalizedRule{}, nil, fmt.Errorf("size_bytes must be >= 0")
+	}
+	if resp.SizeBytes > 0 {
+		if StatusForbidsResponseBody(resp.Status) {
+			return NormalizedRule{}, nil, fmt.Errorf("size_bytes cannot be used with %d responses", resp.Status)
+		}
+		if pol.MaxSyntheticResponseBytes <= 0 {
+			return NormalizedRule{}, nil, fmt.Errorf("size_bytes synthetic streaming responses are disallowed on the %s tier", pol.Name)
+		}
+		if resp.SizeBytes > pol.MaxSyntheticResponseBytes {
+			return NormalizedRule{}, nil, fmt.Errorf("size_bytes exceeds %d byte limit", pol.MaxSyntheticResponseBytes)
+		}
+		if resp.Echo || resp.Body != "" || resp.BodyBase64 != "" {
+			return NormalizedRule{}, nil, fmt.Errorf("size_bytes cannot be combined with body, body_base64, or echo")
+		}
+	}
 	if resp.Echo && (resp.Body != "" || resp.BodyBase64 != "") {
 		return NormalizedRule{}, nil, fmt.Errorf("cannot specify body or body_base64 when echo is true")
 	}
@@ -113,7 +137,7 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 		return NormalizedRule{}, nil, fmt.Errorf("specify either body or body_base64, not both")
 	}
 	var rawBody []byte
-	if !resp.Echo {
+	if !resp.Echo && resp.SizeBytes == 0 {
 		if resp.BodyBase64 != "" {
 			decoded, err := base64.StdEncoding.DecodeString(resp.BodyBase64)
 			if err != nil {
@@ -192,6 +216,7 @@ func ValidateAndNormalizeRule(id string, match RuleMatch, resp RuleResponse, pol
 		Headers:     cleanHeaders,
 		BodyBase64:  base64.StdEncoding.EncodeToString(rawBody),
 		Echo:        resp.Echo,
+		SizeBytes:   resp.SizeBytes,
 		ContentType: mediaType,
 		DelayMs:     resp.DelayMs,
 	}, enforced, nil

@@ -33,16 +33,16 @@ type DNSRuleMatch struct {
 	HitNumber   int    `json:"hit_number,omitempty" jsonschema:"Optional 1-based query hit number for this rule (requires tier with DNS rebinding enabled)"`
 }
 
-// DNSRecord defines a single authoritative DNS answer record (or NXDOMAIN/NODATA).
+// DNSRecord defines a single authoritative DNS answer record (or DEFAULT/NXDOMAIN/NODATA).
 type DNSRecord struct {
-	Type     string `json:"type" jsonschema:"DNS record type: A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, or NODATA"`
-	Value    string `json:"value,omitempty" jsonschema:"Record value: IPv4 for A, IPv6 for AAAA, string for TXT, hostname for CNAME/MX, '<flag> <tag> \"<value>\"' for CAA; omit for NXDOMAIN/NODATA"`
+	Type     string `json:"type" jsonschema:"DNS record type: A, AAAA, TXT, CNAME, MX, CAA, DEFAULT, NXDOMAIN, or NODATA"`
+	Value    string `json:"value,omitempty" jsonschema:"Record value: IPv4 for A, IPv6 for AAAA, string for TXT, hostname for CNAME/MX, '<flag> <tag> \"<value>\"' for CAA; omit for DEFAULT/NXDOMAIN/NODATA"`
 	Priority int    `json:"priority,omitempty" jsonschema:"MX preference/priority (1-65535, default 10 for MX records)"`
 }
 
 // DNSRuleResponse defines the authoritative DNS answer returned when a rule matches.
 type DNSRuleResponse struct {
-	Type       string        `json:"type,omitempty" jsonschema:"Shorthand record type (A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, NODATA) paired with values"`
+	Type       string        `json:"type,omitempty" jsonschema:"Shorthand record type (A, AAAA, TXT, CNAME, MX, CAA, DEFAULT, NXDOMAIN, NODATA) paired with values"`
 	Values     []string      `json:"values,omitempty" jsonschema:"Shorthand record values for type (e.g. multiple IPs for A/AAAA, TXT strings, '10 mx.example.com' for MX, or '0 issue \"letsencrypt.org\"' for CAA)"`
 	Records    []DNSRecord   `json:"records,omitempty" jsonschema:"Explicit list of DNS records to return in the answer section"`
 	Sequence   [][]DNSRecord `json:"sequence,omitempty" jsonschema:"Ordered list of answer sets to cycle through across successive matching queries (requires tier with DNS rebinding enabled)"`
@@ -213,7 +213,7 @@ func extractRawDNSSteps(resp DNSRuleResponse) ([][]DNSRecord, error) {
 	if recType == "" {
 		return nil, fmt.Errorf("response.type is required when response.values is provided")
 	}
-	if recType == "NXDOMAIN" || recType == "NODATA" {
+	if recType == "NXDOMAIN" || recType == "NODATA" || recType == "DEFAULT" {
 		if len(resp.Values) > 0 {
 			return nil, fmt.Errorf("%s response must not include values", recType)
 		}
@@ -272,7 +272,7 @@ func validateDNSStep(rawStep []DNSRecord, pol TierPolicy) ([]DNSRecord, error) {
 	for _, rec := range rawStep {
 		rt := strings.ToUpper(strings.TrimSpace(rec.Type))
 		switch rt {
-		case "NXDOMAIN", "NODATA":
+		case "NXDOMAIN", "NODATA", "DEFAULT":
 			if strings.TrimSpace(rec.Value) != "" {
 				return nil, fmt.Errorf("%s record must not include a value", rt)
 			}
@@ -367,7 +367,7 @@ func validateDNSStep(rawStep []DNSRecord, pol TierPolicy) ([]DNSRecord, error) {
 			out = append(out, DNSRecord{Type: "CAA", Value: fmt.Sprintf("%d %s %q", flag, tag, value)})
 
 		default:
-			return nil, fmt.Errorf("unsupported DNS record type %q (allowed: A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, NODATA)", rec.Type)
+			return nil, fmt.Errorf("unsupported DNS record type %q (allowed: A, AAAA, TXT, CNAME, MX, CAA, DEFAULT, NXDOMAIN, NODATA)", rec.Type)
 		}
 	}
 
@@ -430,6 +430,9 @@ func ParseCAARecordValue(raw string) (uint8, string, string, error) {
 func stepCanAnswer(step []DNSRecord, qtype string) bool {
 	for _, rec := range step {
 		if rec.Type == qtype || rec.Type == "CNAME" || rec.Type == "NXDOMAIN" || rec.Type == "NODATA" {
+			return true
+		}
+		if rec.Type == "DEFAULT" && (qtype == "A" || qtype == "AAAA") {
 			return true
 		}
 	}

@@ -69,22 +69,32 @@ type DNSSummary struct {
 	MatchedRule      string `json:"matched_rule,omitempty"`
 }
 
+// WebSocketSummary holds telemetry for captured RFC 6455 WebSocket upgrade callbacks.
+type WebSocketSummary struct {
+	Origin         string `json:"origin,omitempty"`
+	Subprotocol    string `json:"subprotocol,omitempty"`
+	Version        string `json:"version,omitempty"`
+	Upgraded       bool   `json:"upgraded"`
+	FramesCaptured int    `json:"frames_captured"`
+}
+
 // InteractionSummary is the token-efficient event record returned by wait/list.
 // Keep Seq as the first field so the atomic Lua script can stamp the sequence number deterministically.
 type InteractionSummary struct {
-	Seq                 int64        `json:"seq"`
-	ID                  string       `json:"id"`
-	InboxID             string       `json:"inbox_id"`
-	ReceivedAt          time.Time    `json:"received_at"`
-	MsSinceInboxCreated int64        `json:"ms_since_inbox_created"`
-	Protocol            string       `json:"protocol"` // "http", "https", "dns"
-	Label               string       `json:"label,omitempty"`
-	ProbeNote           string       `json:"probe_note,omitempty"`
-	Source              SourceInfo   `json:"source"`
-	HTTP                *HTTPSummary `json:"http,omitempty"`
-	TLS                 *TLSSummary  `json:"tls,omitempty"`
-	DNS                 *DNSSummary  `json:"dns,omitempty"`
-	NoiseFlags          []string     `json:"noise_flags,omitempty"`
+	Seq                 int64             `json:"seq"`
+	ID                  string            `json:"id"`
+	InboxID             string            `json:"inbox_id"`
+	ReceivedAt          time.Time         `json:"received_at"`
+	MsSinceInboxCreated int64             `json:"ms_since_inbox_created"`
+	Protocol            string            `json:"protocol"` // "http", "https", "dns", "ws", "wss"
+	Label               string            `json:"label,omitempty"`
+	ProbeNote           string            `json:"probe_note,omitempty"`
+	Source              SourceInfo        `json:"source"`
+	HTTP                *HTTPSummary      `json:"http,omitempty"`
+	TLS                 *TLSSummary       `json:"tls,omitempty"`
+	DNS                 *DNSSummary       `json:"dns,omitempty"`
+	WebSocket           *WebSocketSummary `json:"websocket,omitempty"`
+	NoiseFlags          []string          `json:"noise_flags,omitempty"`
 }
 
 // InteractionBlob is stored compressed (zstd) separately and loaded only on get_interaction.

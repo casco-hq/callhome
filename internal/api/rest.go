@@ -353,7 +353,7 @@ func NewHTTPHandler(svc *Service, st store.Store, bridge *MCPBridge, trustProxy 
 
 	mux.HandleFunc("POST /v1/inboxes/{id}/rules", func(w http.ResponseWriter, r *http.Request) {
 		var in SetResponseRuleInput
-		if err := decodeJSON(w, r, &in); err != nil {
+		if err := decodeJSONLimit(w, r, &in, ruleRequestMaxBytes(svc)); err != nil {
 			writeError(w, fmt.Errorf("%w: %w", ErrInvalidInput, err))
 			return
 		}
@@ -490,11 +490,28 @@ func restAuth(r *http.Request) AuthContext {
 	}
 }
 
+func ruleRequestMaxBytes(svc *Service) int64 {
+	const minLimit int64 = 128 * 1024
+	if svc == nil {
+		return minLimit
+	}
+	// Account for base64 expansion (~4/3) plus JSON/header overhead for response rules.
+	needed := (int64(svc.pol.MaxResponseBodyBytes)*4)/3 + 64*1024
+	if needed > minLimit {
+		return needed
+	}
+	return minLimit
+}
+
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONLimit(w, r, dst, 128*1024)
+}
+
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
 	if r.Body == nil {
 		return io.EOF
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128*1024))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return err

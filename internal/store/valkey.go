@@ -468,7 +468,7 @@ func (s *ValkeyStore) SaveDNSRule(ctx context.Context, inboxID string, rule poli
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, dnsRulesKey(inboxID), rule.ID, string(raw))
 	pipe.PExpire(ctx, dnsRulesKey(inboxID), ttl)
-	pipe.HDel(ctx, dnsRuleHitsKey(inboxID), rule.ID)
+	pipe.HDel(ctx, dnsRuleHitsKey(inboxID), dnsRuleHitFields(rule.ID)...)
 	_, err = pipe.Exec(ctx)
 	return err
 }
@@ -495,10 +495,24 @@ func (s *ValkeyStore) ListDNSRules(ctx context.Context, inboxID string) ([]polic
 	return rules, nil
 }
 
+// DNSRuleHitKey returns a collision-free Valkey hash field for a DNS rule hit counter.
+// Because ValidateAndNormalizeDNSRule forbids whitespace in rule IDs, space-delimited prefixes
+// ("r ", "A ", "AAAA ") are strictly disjoint from each other and from legacy bare rule IDs.
+func DNSRuleHitKey(ruleID, family string) string {
+	if family == "A" || family == "AAAA" {
+		return family + " " + ruleID
+	}
+	return "r " + ruleID
+}
+
+func dnsRuleHitFields(ruleID string) []string {
+	return []string{ruleID, DNSRuleHitKey(ruleID, ""), DNSRuleHitKey(ruleID, "A"), DNSRuleHitKey(ruleID, "AAAA")}
+}
+
 func (s *ValkeyStore) DeleteDNSRule(ctx context.Context, inboxID, ruleID string) error {
 	pipe := s.client.TxPipeline()
 	pipe.HDel(ctx, dnsRulesKey(inboxID), ruleID)
-	pipe.HDel(ctx, dnsRuleHitsKey(inboxID), ruleID)
+	pipe.HDel(ctx, dnsRuleHitsKey(inboxID), dnsRuleHitFields(ruleID)...)
 	_, err := pipe.Exec(ctx)
 	return err
 }

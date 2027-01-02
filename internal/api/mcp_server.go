@@ -353,7 +353,7 @@ func (b *MCPBridge) registerTools() {
 
 	mcp.AddTool(b.server, &mcp.Tool{
 		Name:        "set_response_rule",
-		Description: "Configure a deterministic mock HTTP response (status, headers, body, delay_ms) for an inbox or probe label, subject to anonymous anti-abuse guardrails.",
+		Description: "Configure a deterministic mock HTTP response (status, headers, body, size_bytes, delay_ms) for an inbox or probe label, subject to tier anti-abuse guardrails.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SetResponseRuleInput) (*mcp.CallToolResult, SetResponseRuleOutput, error) {
 		out, err := b.svc.SetResponseRule(ctx, b.authFromRequest(ctx, req), in)
 		return nil, out, err
@@ -361,7 +361,7 @@ func (b *MCPBridge) registerTools() {
 
 	mcp.AddTool(b.server, &mcp.Tool{
 		Name:        "set_dns_rule",
-		Description: "Configure a deterministic authoritative DNS response (A, AAAA, TXT, CNAME, MX, CAA, NXDOMAIN, or NODATA with TTL 1-300s) for an inbox or probe label while capturing every DNS query, subject to tier safety guardrails.",
+		Description: "Configure a deterministic authoritative DNS response (A, AAAA, TXT, CNAME, MX, CAA, DEFAULT, NXDOMAIN, or NODATA with TTL 1-300s) for an inbox or probe label while capturing every DNS query, subject to tier safety guardrails.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SetDNSRuleInput) (*mcp.CallToolResult, SetDNSRuleOutput, error) {
 		out, err := b.svc.SetDNSRule(ctx, b.authFromRequest(ctx, req), in)
 		return nil, out, err

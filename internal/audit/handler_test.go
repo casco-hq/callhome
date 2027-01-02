@@ -73,14 +73,17 @@ func TestWrapHandler_Modes(t *testing.T) {
 			"note", "mint-note",
 			"response", "secret-response",
 			"steps", "secret-steps",
+			"websocket_upgraded", true,
+			"websocket_frames", 2,
+			"websocket", map[string]any{"origin": "https://victim.example", "subprotocol": "bearer-secret-token"},
 		)
 		out := buf.String()
-		for _, want := range []string{`"keep-in-op"`, `"audit":true`, `"audit.capture_http"`, `"inbox_id":"abc"`, `"203.0.113.10"`, `"body_bytes":12`, `"deadbeef"`} {
+		for _, want := range []string{`"keep-in-op"`, `"audit":true`, `"audit.capture_http"`, `"inbox_id":"abc"`, `"203.0.113.10"`, `"body_bytes":12`, `"deadbeef"`, `"websocket_upgraded":true`, `"websocket_frames":2`} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("ModeMetadata output missing %s:\n%s", want, out)
 			}
 		}
-		for _, forbidden := range []string{"pre-attached-secret", "Authorization: secret", "secret-q", "secret-preview", "c2VjcmV0", ";; QUESTION", "sensitive-note", "mint-note", "secret-response", "secret-steps"} {
+		for _, forbidden := range []string{"pre-attached-secret", "Authorization: secret", "secret-q", "secret-preview", "c2VjcmV0", ";; QUESTION", "sensitive-note", "mint-note", "secret-response", "secret-steps", "bearer-secret-token"} {
 			if strings.Contains(out, forbidden) {
 				t.Fatalf("ModeMetadata leaked %q:\n%s", forbidden, out)
 			}
