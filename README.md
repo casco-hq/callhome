@@ -41,6 +41,12 @@ url = "https://mcp.callhome.dev"
 }
 ```
 
+## Try Callhome on Glama
+
+[![Callhome quality score on Glama](https://glama.ai/mcp/servers/casco-hq/callhome/badges/score.svg)](https://glama.ai/mcp/servers/casco-hq/callhome)
+
+Browse [Callhome’s tools on Glama](https://glama.ai/mcp/servers/casco-hq/callhome) or try `https://mcp.callhome.dev` in [MCP Inspector](https://glama.ai/mcp/inspector).
+
 ## Architecture
 
 One Go binary (`callhome`) runs two isolated planes backed by Valkey (or Redis):
